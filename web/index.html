@@ -9,6 +9,7 @@
 		@font-face {
 			font-family: StationTitle;
 			src: url('./liminal-title.ttf') format('truetype');
+			font-style: italic;
 			font-display: swap;
 		}
 		:root {
@@ -26,6 +27,8 @@
 			inset-inline: clamp(22px, 6vw, 155px) 22px;
 			bottom: clamp(24px, 9.5dvh, 120px);
 			display: grid; justify-items: start; gap: clamp(6px, 1dvh, 12px);
+			font-family: StationTitle, Georgia, "Songti SC", SimSun, serif;
+			font-style: italic;
 			text-shadow: 0 1px 5px #101926, 0 2px 18px #101926;
 		}
 		[hidden] { display: none; }
@@ -34,14 +37,14 @@
 			font-size: clamp(11px, 1.1vw, 16px); letter-spacing: 0.24em;
 		}
 		.brand img { width: 26px; height: 26px; }
-		h1 { margin: 0; font: clamp(44px, 7dvh, 84px)/1.12 StationTitle, KaiTi, serif; }
+		h1 { margin: 0; font-size: clamp(44px, 7dvh, 84px); line-height: 1.12; font-weight: 400; }
 		.loading-state { min-height: 50px; }
 		.loading-label { display: flex; justify-content: space-between; gap: 12px; }
 		progress { display: block; width: min(230px, 74vw); height: 6px; margin-top: 8px; accent-color: var(--brass); }
 		p { margin: 0; }
 		button {
 			min-height: 46px; padding: 8px 22px; border: 1px solid var(--brass); border-radius: 8px;
-			background: var(--brass); color: #17283a; font: 600 16px/1.5 system-ui, sans-serif; cursor: pointer;
+			background: var(--brass); color: #17283a; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer;
 		}
 		button:hover { background: #ffe2bd; }
 		button:focus-visible { outline: 2px solid #fff0cc; outline-offset: 3px; }

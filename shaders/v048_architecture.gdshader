@@ -6,7 +6,6 @@ render_mode cull_disabled;
 
 uniform vec3 dark_pigment;
 uniform vec3 light_pigment;
-uniform vec3 noise_aspect = vec3(1.0);
 uniform sampler2D albedo_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D finish_map : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_map : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -26,6 +25,8 @@ uniform float coat_roughness;
 uniform float grain_height;
 uniform bool use_arch_radiance = false;
 uniform sampler2D arch_radiance : filter_linear_mipmap, repeat_enable;
+uniform float radiance_strength = 0.76;
+uniform float radiance_steel_mix = 0.43;
 varying vec3 surface_position;
 varying vec3 station_position;
 
@@ -49,7 +50,7 @@ void fragment() {
 		NORMAL_MAP = texture(normal_map, UV, -0.12 * edge_finish).rgb;
 		NORMAL_MAP_DEPTH = normal_depth;
 	} else {
-		vec3 coordinates = surface_position * noise_aspect;
+		vec3 coordinates = surface_position;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 		float patina = filtered_finish_noise(coordinates * patina_scale);
 #else
@@ -94,8 +95,8 @@ void fragment() {
 		vec3 ray = mat3(INV_VIEW_MATRIX) * reflect(-eye, NORMAL);
 		vec2 uv = vec2(0.5 + atan(ray.x, -ray.z) / TAU, 0.5 - asin(clamp(ray.y, -1.0, 1.0)) / PI);
 		vec3 radiance = min(textureLod(arch_radiance, uv, 1.0 + 5.0 * ROUGHNESS).rgb, vec3(1.4));
-		vec3 steel = mix(ALBEDO, vec3(0.23, 0.30, 0.39), 0.43);
-		EMISSION = 0.76 * linear_to_display(radiance * steel * (0.30 + 0.30 * grazing * grazing));
+		vec3 reflection_tint = mix(ALBEDO, vec3(0.23, 0.30, 0.39), radiance_steel_mix);
+		EMISSION = radiance_strength * linear_to_display(radiance * reflection_tint * (0.30 + 0.30 * grazing * grazing));
 	}
 	ALBEDO = linear_to_display(ALBEDO);
 #endif

@@ -8,11 +8,19 @@ uniform sampler2D metalwork : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D paint_radiance : filter_linear, repeat_enable;
 uniform int paint_part = 0;
 uniform bool dusk = false;
+uniform bool cabin_finish = false;
+uniform vec3 cabin_cream;
+instance uniform int cabin_end_panels = 0;
+const vec3 CABIN_LOWER_PANEL = vec3(0.033, 0.0676, 0.133);
+const vec3 CABIN_BRASS_STRIP = vec3(0.634, 0.390, 0.146);
 varying float railway_height;
+varying float railway_width_position;
 varying vec3 paint_coordinates;
 
 void vertex() {
-	railway_height = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y;
+	vec3 world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	railway_height = world_position.y;
+	railway_width_position = world_position.z;
 	paint_coordinates = VERTEX;
 }
 
@@ -23,6 +31,11 @@ float pinstripe(float height, float center, float solid, float edge) {
 #else
 	return 1.0 - smoothstep(solid, edge, abs(height - center));
 #endif
+}
+
+float gangway_stripes(float height) {
+	float rails = max(pinstripe(height, 0.3517, 0.00265, 0.0033), pinstripe(height, 0.5168, 0.0027, 0.00325));
+	return max(rails, pinstripe(height, 0.5402, 0.0034, 0.0039));
 }
 
 vec3 paint_ramp(vec3 dark, vec3 light, float factor, float start, float end) {
@@ -121,12 +134,39 @@ void fragment() {
 		SPECULAR = mix(0.39, 0.30, cream);
 		CLEARCOAT = mix(0.40, 0.15, cream);
 		CLEARCOAT_ROUGHNESS = 0.14;
+		// The inner skin sits 7 cm inside the exterior enamel and faces the aisle.
+		float inner_paint = 0.0;
+		vec3 interior_panel = cabin_cream;
+		vec3 interior_fill = cabin_cream * 0.115;
+		if (cabin_finish) {
+			float from_center = railway_width_position - 5.57;
+			float toward_aisle = -sign(from_center) * world_normal.z;
+			float inside_shell = 1.0 - smoothstep(1.26, 1.30, abs(from_center));
+			if (side) {
+				inner_paint = cream * inside_shell * smoothstep(0.25, 0.90, toward_aisle) * (1.0 - metal);
+			} else if (paint_part == 2 && cabin_end_panels > 0) {
+				// TrainSection2 contains the two opposing curved gangway returns.
+				float inward = cabin_end_panels == 2 && paint_coordinates.x > 5.83 ? -1.0 : 1.0;
+				float toward_cabin = max(inward * world_normal.x, toward_aisle);
+				inner_paint = inside_shell * smoothstep(0.18, 0.59, toward_cabin) * (1.0 - 0.46 * rivet);
+				float end_height = (railway_height - 10.7235) * 0.3125;
+				float upper = smoothstep(0.54375, 0.5441, end_height);
+				float stripes = gangway_stripes(end_height);
+				interior_panel = mix(CABIN_LOWER_PANEL, cabin_cream, upper);
+				interior_fill = mix(interior_panel * mix(0.045, 0.155, upper), CABIN_BRASS_STRIP * 0.15, stripes);
+				interior_panel = mix(interior_panel, CABIN_BRASS_STRIP, stripes);
+			}
+			ALBEDO = mix(ALBEDO, interior_panel * mix(0.94, 1.06, grain), inner_paint);
+			ROUGHNESS = mix(ROUGHNESS, 0.46, inner_paint);
+			METALLIC = mix(METALLIC, 0.035, inner_paint);
+		}
 		ALBEDO = linear_to_display(ALBEDO);
 #endif
 		EMISSION = enamel_reflection(reflection_ray, facing, cream, detail.r)
 			+ paint * mix(0.11, 0.09, cream);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 		EMISSION += brass * metal * (0.06 + 0.16 * pow(1.0 - facing, 2.0));
+		EMISSION = mix(EMISSION, interior_fill, inner_paint);
 		EMISSION = linear_to_display(EMISSION);
 #endif
 	} else if (paint_part == 6 || paint_part == 7) {
@@ -188,8 +228,7 @@ void fragment() {
 			* sin(paint_coordinates.z * 13.2 - paint_coordinates.y * 5.2);
 		float height = (railway_height - 10.7235) * 0.3125;
 		float cream = smoothstep(0.54375, 0.5441, height);
-		float gold = max(pinstripe(height, 0.3517, 0.00265, 0.0033), pinstripe(height, 0.5168, 0.0027, 0.00325));
-		gold = max(gold, pinstripe(height, 0.5402, 0.0034, 0.0039));
+		float gold = gangway_stripes(height);
 		vec3 navy = mix(cloud_color(0.12) * 0.25, cloud_color(0.27) * 0.40, smoothstep(0.0, 0.35, height));
 		vec3 ivory = mix(vec3(0.760, 0.628, 0.502), cloud_color(0.98) * 0.90, smoothstep(0.54, 0.99, height));
 		ALBEDO = mix(mix(navy, ivory, cream), vec3(0.702, 0.465, 0.209), gold) * (0.84 + patina * 0.28);
@@ -197,5 +236,15 @@ void fragment() {
 		METALLIC = 0.08;
 		CLEARCOAT = 0.25;
 		CLEARCOAT_ROUGHNESS = 0.241;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+		if (cabin_finish) {
+			// Share the upper paint and lower blue panels across the door and its surround.
+			vec3 panel = mix(CABIN_LOWER_PANEL, cabin_cream, cream);
+			ALBEDO = linear_to_display(mix(panel, CABIN_BRASS_STRIP, gold) * (0.96 + 0.08 * patina));
+			EMISSION = linear_to_display(mix(panel * mix(0.045, 0.155, cream), CABIN_BRASS_STRIP * 0.15, gold));
+			ROUGHNESS = mix(0.46, 0.29, gold);
+			METALLIC = 0.025 + 0.52 * gold;
+		}
+#endif
 	}
 }

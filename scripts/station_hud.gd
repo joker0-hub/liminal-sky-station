@@ -76,7 +76,7 @@ func _build_opening() -> void:
 	brand.add_theme_constant_override("separation", 8)
 	copy.add_child(brand)
 	brand.add_child(_emblem(23))
-	var caption := _label("L I M I N A L   S K Y   S T A T I O N", 12, GOLD, title_font, true)
+	var caption := _label("L I M I N A L   S K Y   S T A T I O N", 12, GOLD, OPENING_LETTERING, true)
 	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	brand.add_child(caption)
 	copy.add_child(_label("天空车站", 60, INK, OPENING_LETTERING, true))
@@ -85,7 +85,7 @@ func _build_opening() -> void:
 	enter.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	enter.custom_minimum_size = Vector2(126, 39)
 	enter.focus_mode = Control.FOCUS_ALL
-	enter.add_theme_font_override("font", bold)
+	enter.add_theme_font_override("font", OPENING_LETTERING)
 	enter.add_theme_font_size_override("font_size", 15)
 	_style_button(enter, true)
 	var focus := _panel(Color.TRANSPARENT, Color("#fff0cc"), 7)

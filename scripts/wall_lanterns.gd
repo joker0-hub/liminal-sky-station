@@ -2,6 +2,7 @@ extends RefCounted
 
 const GLASS := preload("res://shaders/v048_lantern_glass.gdshader")
 const BULB := preload("res://shaders/v048_lantern_bulb.gdshader")
+const BULB_GLOW := preload("res://shaders/v048_cabin_bulb_glow.gdshader")
 
 
 static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> void:
@@ -9,6 +10,7 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 	var fixtures := parent.find_children(pattern, "MeshInstance3D", true, false)
 	if fixtures.is_empty():
 		return
+	var web_cabin := cabin and OS.has_feature("web")
 	var center_z := 0.305 if cabin else 0.532
 	var lower := Vector3(0.147, -0.348, 0.148) if cabin else Vector3(0.063, 0.156, 0.069)
 	var upper := Vector3(0.186, 0.094, 0.185) if cabin else Vector3(0.107, 0.386, 0.116)
@@ -24,7 +26,18 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 	glass_material.set_shader_parameter("warmth", 0.74 if cabin else 1.02)
 	var envelope := _panes(bottom, top)
 	envelope.surface_set_material(0, glass_material)
-	var bulb_mesh := _bulb(cabin)
+	var bulb_mesh := _bulb(cabin, web_cabin)
+	var glow_mesh: QuadMesh
+	if web_cabin:
+		var glow_material := ShaderMaterial.new()
+		glow_material.shader = BULB_GLOW
+		glow_material.render_priority = 7
+		glow_mesh = QuadMesh.new()
+		glow_mesh.size = Vector2(0.74, 0.98)
+		glow_mesh.material = glow_material
+		# The shader can turn the quad around its vertical axis.
+		var extent := Vector3(glow_mesh.size.x, glow_mesh.size.y, glow_mesh.size.x)
+		glow_mesh.custom_aabb = AABB(-extent * 0.5, extent)
 
 	var lights := Node3D.new()
 	lights.name = "Wall_Lamp_Lights"
@@ -33,7 +46,9 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 		fixture.mesh = frame
 		_add_part(fixture, "Clear_Glass_Shade", envelope, Vector3.ZERO)
 		_add_part(fixture, "Warm_Bulb", bulb_mesh, bulb_position)
-		var light := _light(cabin)
+		if glow_mesh:
+			_add_part(fixture, "Bulb_Glow", glow_mesh, bulb_position)
+		var light := _light(cabin, web_cabin)
 		light.name = (String(fixture.name) + "｜内置光源").validate_node_name()
 		light.position = lights.to_local(fixture.to_global(bulb_position))
 		lights.add_child(light)
@@ -117,10 +132,12 @@ static func _panes(bottom: PackedVector3Array, top: PackedVector3Array) -> Array
 	return surface.commit()
 
 
-static func _bulb(cabin: bool) -> CapsuleMesh:
+static func _bulb(cabin: bool, web_cabin: bool) -> CapsuleMesh:
 	var material := ShaderMaterial.new()
 	material.shader = BULB
 	material.set_shader_parameter("radiance", 2.28 if cabin else 3.05)
+	if web_cabin:
+		material.set_shader_parameter("radiance", 4.10)
 	var bulb := CapsuleMesh.new()
 	bulb.radius = 0.052 if cabin else 0.026
 	bulb.height = 0.27 if cabin else 0.134
@@ -130,7 +147,7 @@ static func _bulb(cabin: bool) -> CapsuleMesh:
 	return bulb
 
 
-static func _light(cabin: bool) -> OmniLight3D:
+static func _light(cabin: bool, web_cabin: bool) -> OmniLight3D:
 	var point := OmniLight3D.new()
 	point.light_color = Color("#ffd39c") if cabin else Color("#ffd19a")
 	point.light_energy = 0.63 if cabin else 1.48
@@ -142,6 +159,11 @@ static func _light(cabin: bool) -> OmniLight3D:
 	point.distance_fade_enabled = true
 	point.distance_fade_begin = 10.0 if cabin else 17.0
 	point.distance_fade_length = 7.5 if cabin else 13.0
+	if web_cabin:
+		point.light_energy = 1.88
+		point.light_specular = 0.20
+		point.omni_range = 2.85
+		point.omni_attenuation = 1.42
 	return point
 
 

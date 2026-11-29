@@ -10,13 +10,19 @@ const CARDS := preload("res://shaders/v048_cards.gdshader")
 const GLASS := preload("res://shaders/v048_glass.gdshader")
 const SOLID_GLASS := preload("res://shaders/v048_solid_glass.gdshader")
 const TRACK_FINISH := preload("res://shaders/station_finish.gdshader")
+const SLEEPER_WOOD := preload("res://shaders/v048_sleeper_wood.gdshader")
 const ARCHITECTURE := preload("res://shaders/v048_architecture.gdshader")
+const STATION_GOLD := preload("res://shaders/v048_station_gold.gdshader")
+const STATION_GOLD_MAP := preload("res://assets/textures/station-satin-gold.png")
+const STATION_HALL_RADIANCE := preload("res://assets/textures/station-hall-radiance.webp")
 const PLATFORM_PROPS := preload("res://shaders/v048_platform_props.gdshader")
 const TRAIN_PAINT := preload("res://shaders/v048_train_paint.gdshader")
+const CABIN_FLOOR := preload("res://shaders/v048_cabin_floor.gdshader")
 const STONE := preload("res://shaders/v048_stone.gdshader")
 const BALLAST := preload("res://shaders/v048_ballast.gdshader")
 const TrackBallast := preload("res://scripts/track_ballast.gd")
 const WallLanterns := preload("res://scripts/wall_lanterns.gd")
+const PlatformRailing := preload("res://scripts/platform_railing.gd")
 const FloorReflection := preload("res://scripts/floor_reflection.gd")
 const STONE_COLOR := preload("res://assets/textures/stone-color.png")
 const STONE_SURFACE := preload("res://assets/textures/stone-surface.exr")
@@ -35,6 +41,8 @@ const CLOUD_BOUNCE_FROM := Vector3(0.58, 0.52, -0.63)
 const SHAFT_POSITION := Vector3(28.0, 15.85, -3.07)
 const SHAFT_SIZE := Vector3(17.5, 6.65, 3.15)
 const ARCH_WINDOW_Z := -4.389
+const CABIN_CEILING_LIGHTS := 6
+const CABIN_CREAM := Color("#eed2af")
 # Centers and half-widths measured in the main arch's central glazing plane.
 const ARCH_APERTURES := [
 	Vector4(16.55, 15.05, 0.60, 0.57),
@@ -200,6 +208,7 @@ static func build_lights(target: Node3D, train: Node3D, authored: Array) -> void
 	fixtures.name = "V048_Light_Rig"
 	target.add_child(fixtures)
 	var web := OS.has_feature("web")
+	var ceiling_lights := PackedVector3Array()
 	_add_station_fill(fixtures, "LavenderSkyFill", SKY_FILL_FROM, Color("#b5b5f2"), 0.44 if web else 0.36)
 	_add_station_fill(fixtures, "PeachCloudBounce", CLOUD_BOUNCE_FROM, Color("#ffd1b8"), 0.79)
 	for data in authored:
@@ -227,11 +236,22 @@ static func build_lights(target: Node3D, train: Node3D, authored: Array) -> void
 		light.light_cull_mask = 19
 		# The roof and walls shelter the cabin from the outdoor light.
 		light.shadow_caster_mask = 3 if web else 19
-		var aboard := source_name.begins_with("车内顶棚") or source_name.begins_with("司机室")
+		var ceiling := source_name.begins_with("车内顶棚")
+		var aboard := ceiling or source_name.begins_with("司机室")
 		if source_name.begins_with("南侧原照明") or source_name.begins_with("机车正面") or aboard:
 			light.light_cull_mask = 2
+		if web and ceiling and light is OmniLight3D:
+			ceiling_lights.append(light.position)
+			# Lower the fill away from the vault so its light spreads across the cabin.
+			light.position.y -= 0.31
+			light.light_color = Color("#ffd6ae")
+			light.light_energy = 1.62
+			light.omni_range = 4.9
+			light.omni_attenuation = 1.30
 		var container := train if aboard else fixtures
 		container.add_child(light)
+	if web:
+		_apply_cabin_floor(train, ceiling_lights)
 
 
 static func _add_station_fill(parent: Node3D, title: String, source: Vector3, tint: Color, energy: float) -> void:
@@ -272,6 +292,11 @@ static func _create_light(data: Dictionary, web: bool) -> Light3D:
 				# shadow map for nearby station architecture.
 				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 				sun.directional_shadow_max_distance = 58.0
+				if primary:
+					# The Compatibility shadow map needs enough offset at grazing angles
+					# to keep the painted car sides and paving from shadowing themselves.
+					sun.shadow_bias = 0.075
+					sun.shadow_normal_bias = 2.0
 			return sun
 		"AREA":
 			if web:
@@ -352,11 +377,15 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 				var bounds := mesh.get_aabb()
 				mesh.set_instance_shader_parameter("generated_origin", bounds.position)
 				mesh.set_instance_shader_parameter("generated_size", bounds.size)
-			if not web and replacement is ShaderMaterial and replacement.shader == ARCHITECTURE and (mesh.layers & 1) != 0:
+			if not web and replacement is ShaderMaterial and replacement.shader in [ARCHITECTURE, STATION_GOLD] and (mesh.layers & 1) != 0:
 				# Keep the original small bevels and mouldings in the platform views.
 				mesh.lod_bias = 1.9
 			if replacement is ShaderMaterial and replacement.shader == STONE:
 				stone_surfaces[key] = replacement
+		if web and layer_mask == 2:
+			match mesh.name:
+				&"TrainSection2": mesh.set_instance_shader_parameter("cabin_end_panels", 2)
+				&"TrainSection3": mesh.set_instance_shader_parameter("cabin_end_panels", 1)
 		if layer_mask == 4:
 			mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if layer_mask == 1:
@@ -365,9 +394,17 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 		if web:
 			_add_platform_flowers(root)
 			_batch_bridge(root)
+			PlatformRailing.build(root, _railing_finish("定稿｜拱肋铸铁"),
+				_railing_finish("定稿｜压边钢"), _railing_finish("定稿｜精磨暖黄铜"))
 	if layer_mask in [1, 2]:
 		WallLanterns.install(root, GLASS_REFLECTION, layer_mask == 2)
 	return stone_surfaces
+
+
+static func _railing_finish(title: String) -> Material:
+	var material := StandardMaterial3D.new()
+	material.resource_name = title
+	return _architecture_finish(material, true)
 
 
 static func _add_platform_flowers(station: Node3D) -> void:
@@ -526,16 +563,37 @@ static func _surface_material(material: Material, layer_mask: int, open_glass_sh
 			return fixture
 	if material is BaseMaterial3D and source_name == "定稿｜车厢 · 暖米漆板":
 		var paint := material.duplicate() as BaseMaterial3D
-		paint.albedo_color *= Color(1.0, 0.78, 0.60)
+		var web_cabin := layer_mask == 2 and OS.has_feature("web")
+		paint.albedo_color = CABIN_CREAM if web_cabin else paint.albedo_color * Color(1.0, 0.78, 0.60)
 		paint.emission_enabled = true
-		paint.emission = Color("#f68b42")
-		paint.emission_energy_multiplier = 0.14
+		paint.emission = Color("#ffe0b9") if web_cabin else Color("#f68b42")
+		paint.emission_energy_multiplier = 0.17 if web_cabin else 0.14
 		return paint
-	if material is BaseMaterial3D and source_name.begins_with("LIMINAL｜车厢地板"):
+	if material is BaseMaterial3D and source_name.begins_with("LIMINAL｜车厢地板") and not OS.has_feature("web"):
 		var railcar_floor := material.duplicate() as BaseMaterial3D
 		railcar_floor.albedo_color *= Color(0.78, 0.75, 0.74)
 		return railcar_floor
 	return material
+
+
+static func _apply_cabin_floor(train: Node3D, ceiling_lights: PackedVector3Array) -> void:
+	for mesh: MeshInstance3D in train.find_children("*", "MeshInstance3D", true, false):
+		for index in mesh.get_surface_override_material_count():
+			var source := mesh.get_active_material(index) as BaseMaterial3D
+			if source == null or not source.resource_name.begins_with("LIMINAL｜车厢地板"):
+				continue
+			var floor := ShaderMaterial.new()
+			floor.shader = CABIN_FLOOR
+			floor.resource_name = source.resource_name
+			floor.set_shader_parameter("floor_color", source.albedo_texture)
+			floor.set_shader_parameter("aisle", not source.resource_name.ends_with("座椅侧区"))
+			var local_lights := PackedVector4Array()
+			local_lights.resize(CABIN_CEILING_LIGHTS)
+			for lamp in mini(ceiling_lights.size(), local_lights.size()):
+				var center := mesh.to_local(train.to_global(ceiling_lights[lamp]))
+				local_lights[lamp] = Vector4(center.x, center.y, center.z, 1.0)
+			floor.set_shader_parameter("ceiling_lights", local_lights)
+			mesh.set_surface_override_material(index, floor)
 
 
 static func _platform_prop_finish(source: BaseMaterial3D) -> ShaderMaterial:
@@ -578,22 +636,27 @@ static func _railcar_paint(source_name: String) -> ShaderMaterial:
 		paint.set_shader_parameter("paint_part", part)
 	if part > 0 and part < TRAIN_METALWORK.size():
 		paint.set_shader_parameter("metalwork", TRAIN_METALWORK[part])
+	if part in [0, 1, 2] and OS.has_feature("web"):
+		var cream := CABIN_CREAM.srgb_to_linear()
+		paint.set_shader_parameter("cabin_finish", true)
+		paint.set_shader_parameter("cabin_cream", Vector3(cream.r, cream.g, cream.b))
 	if part in [1, 2, 3, 6, 7]:
 		paint.set_shader_parameter("paint_radiance", GLASS_REFLECTION)
 		paint.set_shader_parameter("dusk", OS.has_feature("web"))
 	return paint
 
 
-static func _architecture_finish(source: BaseMaterial3D) -> ShaderMaterial:
+static func _architecture_finish(source: BaseMaterial3D, platform_railing := false) -> ShaderMaterial:
+	var material_name := source.resource_name.get_slice(" · ", 0)
+	if material_name in ["定稿｜精磨暖黄铜", "定稿｜氧化黄铜", "LIMINAL｜黄铜"]:
+		return _station_gold_finish(source.resource_name, platform_railing)
 	var dark: Vector3
 	var light: Vector3
 	var roughness: float
 	var arch_metal := false
 	var coat := Vector2.ZERO
 	var grain_height := 0.0015
-	var aspect := Vector3.ONE
 	var patina_scale := 3.8
-	var grain_scale := 115.0
 	var interior := Vector3(1.0, 0.83, 0.70)
 	var track_face := Vector3(2.40, 1.72, 1.38)
 	var north_face := Vector3(0.63, 0.56, 0.64)
@@ -602,7 +665,7 @@ static func _architecture_finish(source: BaseMaterial3D) -> ShaderMaterial:
 	var textured := false
 	# Keep the authored maps. The tint compensates for the different material
 	# response on exposed faces under the existing Forward+ light rig.
-	match source.resource_name.get_slice(" · ", 0):
+	match material_name:
 		"LIMINAL｜站台立柱":
 			textured = true
 			interior = Vector3(0.82, 0.72, 0.77)
@@ -622,17 +685,6 @@ static func _architecture_finish(source: BaseMaterial3D) -> ShaderMaterial:
 			interior = Vector3(1.03, 1.15, 1.30)
 			track_face = Vector3(2.03, 1.89, 1.84)
 			north_face = Vector3(1.00, 1.16, 1.33)
-		"LIMINAL｜黄铜":
-			textured = source.albedo_texture != null
-			if not textured:
-				dark = Vector3(0.396, 0.193, 0.056)
-				light = Vector3(0.503, 0.267, 0.091)
-				roughness = 0.245
-			interior = Vector3(0.99, 0.94, 0.82)
-			track_face = Vector3(2.70, 2.75, 2.70)
-			north_face = Vector3(0.72, 0.56, 0.50)
-			exposed_metal_scale = 0.70
-			edge_finish = 0.80
 		"LIMINAL｜铸铁内槽":
 			dark = Vector3(0.020, 0.038, 0.073)
 			light = Vector3(0.027, 0.049, 0.095)
@@ -668,27 +720,6 @@ static func _architecture_finish(source: BaseMaterial3D) -> ShaderMaterial:
 			dark = Vector3(0.0086, 0.0185, 0.0395)
 			light = Vector3(0.0222, 0.0482, 0.0823)
 			roughness = 0.51
-		"定稿｜精磨暖黄铜":
-			dark = Vector3(0.2874, 0.1195, 0.0284)
-			light = Vector3(0.7758, 0.4793, 0.1779)
-			roughness = 0.24
-			coat = Vector2(0.19, 0.1798)
-			aspect = Vector3(0.25, 3.5, 1.0)
-			patina_scale = 8.0
-			grain_scale = 180.0
-			grain_height = 0.0013
-			interior = Vector3(1.10, 1.03, 0.84)
-			track_face = Vector3(2.20, 2.44, 2.34)
-			north_face = Vector3(0.77, 0.65, 0.62)
-			edge_finish = 0.78
-		"定稿｜氧化黄铜":
-			dark = Vector3(0.1559, 0.0704, 0.0222)
-			light = Vector3(0.4287, 0.2232, 0.0742)
-			roughness = 0.36
-			coat = Vector2(0.12, 0.2494)
-			grain_scale = 170.0
-			track_face = Vector3(1.95, 2.15, 2.10)
-			north_face = Vector3(0.75, 0.66, 0.58)
 		"定稿｜钟盘":
 			dark = Vector3(0.6240, 0.4851, 0.3005)
 			light = Vector3(0.9131, 0.7913, 0.6105)
@@ -701,6 +732,17 @@ static func _architecture_finish(source: BaseMaterial3D) -> ShaderMaterial:
 			north_face = Vector3.ONE
 		_:
 			return null
+	if platform_railing:
+		interior = Vector3.ONE
+		track_face = Vector3.ONE
+		north_face = Vector3.ONE
+		arch_metal = true
+		edge_finish = 1.0
+		dark *= 1.18
+		light *= 1.26
+		roughness = maxf(roughness - 0.05, 0.26)
+		coat = Vector2(0.25, 0.22)
+		grain_height = 0.00085
 	var finish := ShaderMaterial.new()
 	finish.shader = ARCHITECTURE
 	finish.resource_name = source.resource_name
@@ -712,6 +754,11 @@ static func _architecture_finish(source: BaseMaterial3D) -> ShaderMaterial:
 	if web_metal:
 		finish.set_shader_parameter("use_arch_radiance", true)
 		finish.set_shader_parameter("arch_radiance", GLASS_REFLECTION)
+	if platform_railing:
+		# Keep the railing enamel legible in shade.
+		finish.set_shader_parameter("metalness", 0.48)
+		finish.set_shader_parameter("radiance_strength", 0.49)
+		finish.set_shader_parameter("radiance_steel_mix", 0.20)
 	finish.set_shader_parameter("exposed_metal_scale", exposed_metal_scale)
 	finish.set_shader_parameter("edge_finish", edge_finish)
 	if textured:
@@ -729,14 +776,37 @@ static func _architecture_finish(source: BaseMaterial3D) -> ShaderMaterial:
 	finish.set_shader_parameter("roughness_base", roughness * (0.76 if web_metal else 1.0))
 	finish.set_shader_parameter("coat_weight", coat.x)
 	finish.set_shader_parameter("coat_roughness", coat.y)
-	finish.set_shader_parameter("noise_aspect", aspect)
 	finish.set_shader_parameter("patina_scale", patina_scale)
-	finish.set_shader_parameter("grain_scale", grain_scale)
 	finish.set_shader_parameter("grain_height", grain_height * 0.26)
 	return finish
 
 
+static func _station_gold_finish(title: String, railing: bool) -> ShaderMaterial:
+	var gold := Vector3(0.63, 0.445, 0.228)
+	var roughness := 0.258
+	if title.contains("接合暗边") or title.begins_with("定稿｜氧化黄铜"):
+		gold = Vector3(0.40, 0.273, 0.116)
+		roughness = 0.39
+	elif railing:
+		gold = Vector3(0.55, 0.375, 0.172)
+		roughness = 0.33
+	var finish := ShaderMaterial.new()
+	finish.shader = STATION_GOLD
+	finish.resource_name = title
+	finish.set_shader_parameter("brushed_finish", STATION_GOLD_MAP)
+	finish.set_shader_parameter("sky_radiance", GLASS_REFLECTION)
+	finish.set_shader_parameter("hall_radiance", STATION_HALL_RADIANCE)
+	finish.set_shader_parameter("gold_color", gold)
+	finish.set_shader_parameter("roughness_base", roughness)
+	return finish
+
+
 static func _track_finish(source: BaseMaterial3D) -> ShaderMaterial:
+	if source.resource_name.begins_with("精修｜枕木"):
+		var sleeper := ShaderMaterial.new()
+		sleeper.shader = SLEEPER_WOOD
+		sleeper.resource_name = source.resource_name
+		return sleeper
 	var palette := Vector2(0.11, 0.44)
 	var pigment := 0.54
 	var brightness := 1.22
