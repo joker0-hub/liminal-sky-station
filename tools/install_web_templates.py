@@ -10,18 +10,24 @@ import zipfile
 
 
 VERSION = "4.7.2"
-ARCHIVE = (
-    f"https://godot-releases.nbg1.your-objectstorage.com/{VERSION}-stable/"
-    f"Godot_v{VERSION}-stable_export_templates.tpz"
+RELEASE = f"{VERSION}-stable"
+ARCHIVE = f"Godot_v{RELEASE}_export_templates.tpz"
+ARCHIVE_URLS = (
+    f"https://github.com/godotengine/godot-builds/releases/download/{RELEASE}/{ARCHIVE}",
+    f"https://godot-releases.nbg1.your-objectstorage.com/{RELEASE}/{ARCHIVE}",
 )
 WEB_FILES = ("web_nothreads_release.zip", "icudt_godot.dat")
 
 
 class TemplateArchive(io.RawIOBase):
-    def __init__(self):
+    def __init__(self, url):
+        self.url = url
         self.position = 0
-        with urlopen(Request(ARCHIVE, method="HEAD"), timeout=30) as response:
-            self.length = int(response.headers["Content-Length"])
+        with urlopen(Request(url, method="HEAD"), timeout=30) as response:
+            length = response.headers.get("Content-Length", "")
+            if not length.isdecimal():
+                raise OSError("The template host did not report the archive size.")
+            self.length = int(length)
 
     def tell(self):
         return self.position
@@ -45,7 +51,7 @@ class TemplateArchive(io.RawIOBase):
         last = first + count - 1
         headers = {"Range": f"bytes={first}-{last}"}
         for attempt in range(3):
-            request = Request(f"{ARCHIVE}?range={first}-{last}&attempt={attempt}", headers=headers)
+            request = Request(f"{self.url}?range={first}-{last}&attempt={attempt}", headers=headers)
             try:
                 with urlopen(request, timeout=55) as response:
                     expected = f"bytes {first}-{last}/{self.length}"
@@ -67,14 +73,21 @@ def install(destination):
     if not needed:
         return
     destination.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(TemplateArchive()) as templates:
-        for name in needed:
-            member, = (entry for entry in templates.namelist() if Path(entry).name == name)
-            data = templates.read(member)
-            temporary = destination / (name + ".tmp")
-            temporary.write_bytes(data)
-            temporary.replace(destination / name)
-            print(f"Installed {name}", flush=True)
+    for url in ARCHIVE_URLS:
+        try:
+            with zipfile.ZipFile(TemplateArchive(url)) as templates:
+                for name in needed:
+                    member, = (entry for entry in templates.namelist() if Path(entry).name == name)
+                    data = templates.read(member)
+                    temporary = destination / (name + ".tmp")
+                    temporary.write_bytes(data)
+                    temporary.replace(destination / name)
+                    print(f"Installed {name}", flush=True)
+            return
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            if url == ARCHIVE_URLS[-1]:
+                raise
+            print(f"Template archive unavailable at {url}: {error}; trying the mirror", flush=True)
 
 
 if __name__ == "__main__":
