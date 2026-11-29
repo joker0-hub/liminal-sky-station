@@ -6,16 +6,16 @@ signal walk_requested
 
 const INK := Color("#fff5e7")
 const GOLD := Color("#f2cd9e")
-const MUTED := Color("#d1c5b5")
+const MUTED := Color("#eee5d7")
 const NAVY := Color("#17283a")
 const PANEL_BG := Color("#101d2eea")
 const PANEL_EDGE := Color("#d7ad7460")
 const COMPASS := preload("res://assets/reference/compass.png")
-const OPENING_LETTERING := preload("res://assets/fonts/liminal-title.ttf")
+const OPENING_LETTERING := preload("res://assets/fonts/liminal-opening-serif.ttf")
+const INTERFACE_LETTERING := preload("res://assets/fonts/liminal-sans.ttf")
 
-var title_font: Font
-var sans: Font
-var bold: Font
+var sans: FontVariation
+var bold: FontVariation
 var opening: Control
 var interface_root: Control
 var chrome: Control
@@ -41,23 +41,12 @@ func _ready() -> void:
 
 
 func _set_fonts() -> void:
-	if OS.has_feature("web"):
-		sans = preload("res://assets/fonts/liminal-sans.ttf")
-		title_font = sans
-		var heavy := FontVariation.new()
-		heavy.base_font = sans
-		heavy.variation_opentype = {"wght": 700}
-		bold = heavy
-		return
-	var serif := SystemFont.new()
-	serif.font_names = PackedStringArray(["Georgia", "Times New Roman"])
-	title_font = serif
-	var regular := SystemFont.new()
-	regular.font_names = PackedStringArray(["Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC"])
-	sans = regular
-	var heavy := regular.duplicate() as SystemFont
-	heavy.font_weight = 700
-	bold = heavy
+	sans = FontVariation.new()
+	sans.base_font = INTERFACE_LETTERING
+	sans.variation_opentype = {"wght": 500}
+	bold = FontVariation.new()
+	bold.base_font = INTERFACE_LETTERING
+	bold.variation_opentype = {"wght": 650}
 
 
 func _build_opening() -> void:
@@ -98,6 +87,10 @@ func _build_opening() -> void:
 
 
 func _build_interface() -> void:
+	var typography := Theme.new()
+	typography.default_font = sans
+	typography.default_font_size = 16
+	interface_root.theme = typography
 	chrome = _full_layer(interface_root)
 
 	var identity := PanelContainer.new()
@@ -110,18 +103,19 @@ func _build_interface() -> void:
 	header.add_theme_constant_override("separation", 7)
 	identity.add_child(header)
 	header.add_child(_emblem(24))
-	header.add_child(_label("L I M I N A L", 13, INK, title_font))
+	header.add_child(_label("L I M I N A L", 15, INK, bold))
 	header.add_child(_divider(15))
-	mode_label = _label("月台", 13, GOLD, sans)
+	mode_label = _label("月台", 16, GOLD, bold)
 	header.add_child(mode_label)
 
 	var footer := VBoxContainer.new()
 	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	footer.alignment = BoxContainer.ALIGNMENT_END
+	footer.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	footer.add_theme_constant_override("separation", 6)
 	chrome.add_child(footer)
 	footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	footer.offset_top = -105
+	footer.offset_top = -140
 	footer.offset_bottom = -16
 	notice_panel = PanelContainer.new()
 	notice_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -129,7 +123,7 @@ func _build_interface() -> void:
 	notice_panel.add_theme_stylebox_override("panel", _panel(PANEL_BG, PANEL_EDGE, 8))
 	footer.add_child(notice_panel)
 	notice_panel.hide()
-	toast = _label("", 13, GOLD, sans)
+	toast = _label("", 16, GOLD, bold)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	notice_panel.add_child(toast)
 	var dock := PanelContainer.new()
@@ -155,7 +149,7 @@ func _build_interface() -> void:
 	reset_button = _button("复位镜头")
 	reset_button.pressed.connect(func(): shot_requested.emit(1))
 	bar.add_child(reset_button)
-	hint = _label("", 13, MUTED, sans, true)
+	hint = _label("", 16, MUTED, sans, true)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	footer.add_child(hint)
@@ -243,8 +237,8 @@ func _label(text: String, point_size: int, color: Color, letterform: Font, shado
 	style.font_size = point_size
 	style.font_color = color
 	if shadow:
-		style.shadow_color = Color("#091426ec")
-		style.shadow_size = 3
+		style.outline_color = Color("#091426ec")
+		style.outline_size = 2
 	label.label_settings = style
 	return label
 
@@ -268,8 +262,8 @@ func _button(text: String) -> Button:
 	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	button.custom_minimum_size = Vector2(70, 32)
-	button.add_theme_font_override("font", sans)
-	button.add_theme_font_size_override("font_size", 14)
+	button.add_theme_font_override("font", bold)
+	button.add_theme_font_size_override("font_size", 16)
 	_style_button(button, false)
 	return button
 

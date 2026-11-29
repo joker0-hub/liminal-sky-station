@@ -3,12 +3,12 @@
 importer="font_data_dynamic"
 type="FontFile"
 uid="uid://c1q1cpa6lw663"
-path="res://.godot/imported/liminal-title.ttf-1e8d5fd6c441b62e35aa8541721a0a7f.fontdata"
+path="res://.godot/imported/liminal-opening-serif.ttf-3e794751c4e30a39e2a0f592e1d89cad.fontdata"
 
 [deps]
 
-source_file="res://assets/fonts/liminal-title.ttf"
-dest_files=["res://.godot/imported/liminal-title.ttf-1e8d5fd6c441b62e35aa8541721a0a7f.fontdata"]
+source_file="res://assets/fonts/liminal-opening-serif.ttf"
+dest_files=["res://.godot/imported/liminal-opening-serif.ttf-3e794751c4e30a39e2a0f592e1d89cad.fontdata"]
 
 [params]
 

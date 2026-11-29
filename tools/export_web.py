@@ -81,7 +81,7 @@ def export(godot, destination):
         )
         for license_file in (PROJECT / "assets/fonts").glob("*-OFL.txt"):
             shutil.copy2(license_file, output)
-        shutil.copy2(PROJECT / "assets/fonts/liminal-title.ttf", output)
+        shutil.copy2(PROJECT / "assets/fonts/liminal-opening-serif.ttf", output)
         shutil.copy2(PROJECT / "web/station-opening.webp", output)
 
         destination.mkdir(parents=True, exist_ok=True)

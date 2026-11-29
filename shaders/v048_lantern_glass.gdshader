@@ -3,6 +3,7 @@ render_mode unshaded, cull_back, depth_draw_never, fog_disabled, shadows_disable
 
 uniform sampler2D sky_radiance : filter_linear_mipmap, repeat_enable;
 uniform float warmth = 0.65;
+uniform bool cabin = false;
 
 void fragment() {
 	vec3 normal = normalize(NORMAL);
@@ -16,4 +17,14 @@ void fragment() {
 	ALBEDO = mix(vec3(1.0, 0.64, 0.30) * amber * warmth, reflection, 0.38 + 0.30 * fresnel);
 	ALBEDO += vec3(0.16, 0.092, 0.044) * rim;
 	ALPHA = 0.070 + 0.125 * fresnel + 0.065 * rim;
+	if (cabin) {
+		// The bulb lights the glass edges. Keep the broad pane nearly clear.
+		vec2 edge_distance = min(UV, vec2(1.0) - UV);
+		float upright = 1.0 - smoothstep(0.030, 0.105, edge_distance.x);
+		float crosspiece = 1.0 - smoothstep(0.015, 0.069, edge_distance.y);
+		float edge_light = max(upright, 0.55 * crosspiece);
+		vec3 warm_glass = vec3(1.28, 1.00, 0.63);
+		ALBEDO = mix(ALBEDO, warm_glass, edge_light);
+		ALPHA = mix(0.035 + 0.093 * fresnel, 0.72, edge_light);
+	}
 }

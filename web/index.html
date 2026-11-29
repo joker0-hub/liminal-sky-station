@@ -5,12 +5,13 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>$GODOT_PROJECT_NAME</title>
 	$GODOT_HEAD_INCLUDE
+	<link rel="preload" href="./liminal-opening-serif.ttf" as="font" type="font/ttf" crossorigin>
 	<style>
 		@font-face {
 			font-family: StationTitle;
-			src: url('./liminal-title.ttf') format('truetype');
+			src: url('./liminal-opening-serif.ttf') format('truetype');
 			font-style: italic;
-			font-display: swap;
+			font-display: block;
 		}
 		:root {
 			color-scheme: dark;
@@ -29,6 +30,7 @@
 			display: grid; justify-items: start; gap: clamp(6px, 1dvh, 12px);
 			font-family: StationTitle, Georgia, "Songti SC", SimSun, serif;
 			font-style: italic;
+			font-synthesis: none;
 			text-shadow: 0 1px 5px #101926, 0 2px 18px #101926;
 		}
 		[hidden] { display: none; }
@@ -44,7 +46,7 @@
 		p { margin: 0; }
 		button {
 			min-height: 46px; padding: 8px 22px; border: 1px solid var(--brass); border-radius: 8px;
-			background: var(--brass); color: #17283a; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer;
+			background: var(--brass); color: #17283a; font: inherit; font-size: 16px; cursor: pointer;
 		}
 		button:hover { background: #ffe2bd; }
 		button:focus-visible { outline: 2px solid #fff0cc; outline-offset: 3px; }

@@ -3,6 +3,7 @@ extends RefCounted
 const GLASS := preload("res://shaders/v048_lantern_glass.gdshader")
 const BULB := preload("res://shaders/v048_lantern_bulb.gdshader")
 const BULB_GLOW := preload("res://shaders/v048_cabin_bulb_glow.gdshader")
+const CABIN_BRASS := preload("res://shaders/v048_cabin_lantern_brass.gdshader")
 
 
 static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> void:
@@ -17,13 +18,14 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 	var bottom := _corners(lower, center_z)
 	var top := _corners(upper, center_z)
 	var bulb_position := Vector3(0.0, lerpf(lower.y, upper.y, 0.47), center_z)
-	var frame := _frame(fixtures[0], bottom, top, cabin)
+	var frame := _frame(fixtures[0], bottom, top, bulb_position, cabin)
 
 	var glass_material := ShaderMaterial.new()
 	glass_material.shader = GLASS
 	glass_material.render_priority = 6
 	glass_material.set_shader_parameter("sky_radiance", sky_radiance)
 	glass_material.set_shader_parameter("warmth", 0.74 if cabin else 1.02)
+	glass_material.set_shader_parameter("cabin", cabin)
 	var envelope := _panes(bottom, top)
 	envelope.surface_set_material(0, glass_material)
 	var bulb_mesh := _bulb(cabin, web_cabin)
@@ -55,15 +57,11 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 
 
 static func _frame(fixture: MeshInstance3D, bottom: PackedVector3Array, top: PackedVector3Array,
-		cabin: bool) -> ArrayMesh:
+		bulb_position: Vector3, cabin: bool) -> ArrayMesh:
 	var frame := _keep_bracket(fixture, cabin)
-	var brass := StandardMaterial3D.new()
-	brass.albedo_color = Color("#ae8050") if cabin else Color("#8e693c")
-	brass.metallic = 0.56
-	brass.roughness = 0.43
 	var trim := SurfaceTool.new()
 	trim.begin(Mesh.PRIMITIVE_TRIANGLES)
-	trim.set_material(brass)
+	trim.set_material(_trim_material(cabin, bulb_position))
 	var bead_width := 0.021 if cabin else 0.010
 	for i in 4:
 		var next := (i + 1) % 4
@@ -83,6 +81,19 @@ static func _frame(fixture: MeshInstance3D, bottom: PackedVector3Array, top: Pac
 	var lods := ImporterMesh.from_mesh(frame)
 	lods.generate_lods(28.0, 0.0, [])
 	return lods.get_mesh()
+
+
+static func _trim_material(cabin: bool, bulb_position: Vector3) -> Material:
+	if cabin:
+		var lit_brass := ShaderMaterial.new()
+		lit_brass.shader = CABIN_BRASS
+		lit_brass.set_shader_parameter("bulb_center", bulb_position)
+		return lit_brass
+	var brass := StandardMaterial3D.new()
+	brass.albedo_color = Color("#8e693c")
+	brass.metallic = 0.56
+	brass.roughness = 0.43
+	return brass
 
 
 static func _keep_bracket(fixture: MeshInstance3D, cabin: bool) -> ArrayMesh:
