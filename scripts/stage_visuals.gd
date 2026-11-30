@@ -382,9 +382,12 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 				var bounds := mesh.get_aabb()
 				mesh.set_instance_shader_parameter("generated_origin", bounds.position)
 				mesh.set_instance_shader_parameter("generated_size", bounds.size)
-			if not web and replacement is ShaderMaterial and replacement.shader in [ARCHITECTURE, STATION_GOLD] and (mesh.layers & 1) != 0:
-				# Keep the original small bevels and mouldings in the platform views.
-				mesh.lod_bias = 1.9
+			if replacement is ShaderMaterial and replacement.shader in [ARCHITECTURE, STATION_GOLD] and (mesh.layers & 1) != 0:
+				# 保护建筑倒角与拱窗四叶草铁艺细节，防止 Web 端自动 LOD 将细管装饰吞噬
+				if not web:
+					mesh.lod_bias = 1.9
+				elif mesh.name in [&"StationSection1", &"StationSection3", &"StationSection5", &"StationSection6"]:
+					mesh.lod_bias = 2.6
 			if replacement is ShaderMaterial and replacement.shader in [STONE, TRAIN_WHEEL]:
 				stone_surfaces[key] = replacement
 		if web and layer_mask == 2:

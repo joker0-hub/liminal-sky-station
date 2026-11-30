@@ -138,6 +138,12 @@ function removeOriginalRailings(document) {
     return removed;
 }
 
+const filigreeMaterials = new Set([
+    '定稿｜压边钢 · 云青蓝',
+    '定稿｜精磨暖黄铜',
+    '定稿｜氧化黄铜 · 接缝',
+]);
+
 for (const path of process.argv.slice(2)) {
     const document = await io.read(path);
     const clipped = trimPavingCorners(document);
@@ -149,10 +155,13 @@ for (const path of process.argv.slice(2)) {
             const count = primitive.getIndices()?.getCount() ?? 0;
             if (primitive.getMode() !== Primitive.Mode.TRIANGLES || count < 6000) continue;
             if (primitive.getMaterial()?.getAlphaMode() === 'BLEND') continue;
+            const matName = primitive.getMaterial()?.getName() ?? '';
+            const isFiligree = filigreeMaterials.has(matName);
             simplifyPrimitive(primitive, {
                 simplifier: MeshoptSimplifier,
-                ratio: 0.38,
-                error: 0.003,
+                // 纤细铁艺窗花（如四叶草花饰与细框）收紧误差上限，防止被过度塌缩吞噬
+                ratio: isFiligree ? 0.65 : 0.38,
+                error: isFiligree ? 0.00045 : 0.003,
                 lockBorder: true,
             });
             original += count;
