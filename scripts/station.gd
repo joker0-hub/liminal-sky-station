@@ -126,6 +126,9 @@ func _ready() -> void:
 	elif DisplayServer.get_name() == "headless":
 		enter_station()
 	else:
+		if OS.has_feature("web"):
+			# 趁静态 2K 封面遮挡期间，在月台机位预热所有着色器与平面反射 FBO，杜绝入站过场中段编译卡顿
+			await _warmup_platform_pipeline()
 		_pose_camera("viaduct")
 		opening_base_position = framing.position
 		opening_base_rotation = framing.quaternion
@@ -136,6 +139,22 @@ func _ready() -> void:
 		print("Station opening ready")
 
 
+## 在封面遮挡期间预渲染 2 帧月台与平面反射，提前完成 WebGL 2 着色器编译与资源上传。
+func _warmup_platform_pipeline() -> void:
+	_pose_camera("platform")
+	if reflection:
+		var enabled := reflection.follow(framing, false, true)
+		reflecting = enabled
+		for stone: ShaderMaterial in stone_surfaces.values():
+			stone.set_shader_parameter("reflect_deck", reflecting)
+	for _i in 2:
+		await RenderingServer.frame_post_draw
+	if reflection:
+		reflecting = false
+		for stone: ShaderMaterial in stone_surfaces.values():
+			stone.set_shader_parameter("reflect_deck", false)
+
+
 func _enter_from_browser(_arguments: Array) -> void:
 	enter_station()
 
@@ -144,10 +163,10 @@ func enter_station() -> void:
 	if not opening_active:
 		return
 	opening_active = false
-	if OS.has_feature("web"):
-		_add_ambience()
 	# 无头模式直接跳过过场进入月台
 	if DisplayServer.get_name() == "headless":
+		if OS.has_feature("web"):
+			_add_ambience()
 		hud.show_opening(false)
 		select_view(0, true)
 		_start_first_arrival()
@@ -160,6 +179,11 @@ func enter_station() -> void:
 	entrance_start_rot = framing.quaternion
 	entrance_start_fov = framing.fov
 	framing.far = 1800.0
+	# 过场期间暂停平面反射重绘以保障丝滑 60FPS，落地后再平滑开启
+	if reflecting:
+		reflecting = false
+		for stone: ShaderMaterial in stone_surfaces.values():
+			stone.set_shader_parameter("reflect_deck", false)
 	train_in_motion = true
 	train.position.x = WEST_APPROACH_X
 	active_view = 0
@@ -169,7 +193,8 @@ func enter_station() -> void:
 
 
 func _step_entrance_cinematic(delta: float) -> void:
-	entrance_elapsed += delta
+	# 钳位单帧步长，避免偶发浏览器调度抖动造成镜头跳跃
+	entrance_elapsed += minf(delta, 1.0 / 30.0)
 	var raw_t := clampf(entrance_elapsed / ENTRANCE_DURATION, 0.0, 1.0)
 	# 三次平滑 S 曲线，起飞轻盈、穿过拱顶流畅、落地月台舒缓定格
 	var t := raw_t * raw_t * (3.0 - 2.0 * raw_t)
@@ -200,16 +225,9 @@ func _step_entrance_cinematic(delta: float) -> void:
 	var fov_swell := sin(t * PI) * 8.0
 	framing.fov = lerpf(entrance_start_fov, target_fov, t) + fov_swell
 
-	# 穿过云雾光幕的暖金梦境光晕起伏（零额外渲染通道，极流畅）
+	# 使用零管线开销的 2D 暖金梦境光纱模拟穿过云雾光幕（不在过场中改 Environment 避免管线抖动）
 	var veil_pulse := sin(clampf((raw_t - 0.14) / 0.68, 0.0, 1.0) * PI)
-	hud.set_dream_veil_alpha(veil_pulse * veil_pulse * 0.20)
-	if world_env:
-		world_env.glow_bloom = base_glow_bloom + veil_pulse * 0.12
-
-	# 滑入站房大厅之际触发列车缓缓从西侧驶入月台，落定时刚好迎接列车进站
-	if not entrance_train_started and raw_t >= 0.45:
-		entrance_train_started = true
-		_arrive_from_west()
+	hud.set_dream_veil_alpha(veil_pulse * veil_pulse * 0.24)
 
 	if raw_t >= 1.0:
 		_finish_entrance_cinematic(false)
@@ -219,14 +237,14 @@ func _finish_entrance_cinematic(instant := false) -> void:
 	if not entrance_active:
 		return
 	entrance_active = false
-	if world_env:
-		world_env.glow_bloom = base_glow_bloom
-	if not entrance_train_started:
-		entrance_train_started = true
-		_arrive_from_west()
 	_pose_camera("platform")
 	_update_hud()
 	hud.finish_entrance_cinematic(instant)
+	if OS.has_feature("web") and not is_instance_valid(ambience):
+		_add_ambience()
+	if not entrance_train_started:
+		entrance_train_started = true
+		_arrive_from_west()
 
 
 func _start_first_arrival() -> void:
@@ -489,8 +507,8 @@ func _process(delta: float) -> void:
 			_move_cloud_camera(movement.limit_length() * CLOUD_SPEED * delta)
 	if walker.walking and Input.mouse_mode != last_walk_mouse_mode:
 		_update_hud()
-	if reflection:
-		var moving_scene := train_in_motion or boarding.is_playing() or entrance_active
+	if reflection and not entrance_active:
+		var moving_scene := train_in_motion or boarding.is_playing()
 		var enabled := reflection.follow(get_viewport().get_camera_3d(), walker.walking, moving_scene)
 		if reflecting != enabled:
 			reflecting = enabled
