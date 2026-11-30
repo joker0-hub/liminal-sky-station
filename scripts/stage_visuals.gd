@@ -18,6 +18,9 @@ const STATION_HALL_RADIANCE := preload("res://assets/textures/station-hall-radia
 const PLATFORM_PROPS := preload("res://shaders/v048_platform_props.gdshader")
 const WIND_PROP := preload("res://shaders/v048_wind_prop.gdshader")
 const TRAIN_PAINT := preload("res://shaders/v048_train_paint.gdshader")
+const TRAIN_WHEEL := preload("res://shaders/v048_train_wheel.gdshader")
+const WHEEL_ALBEDO := preload("res://assets/textures/train-wheel-albedo.png")
+const WHEEL_RMH := preload("res://assets/textures/train-wheel-rmh.png")
 const CABIN_FLOOR := preload("res://shaders/v048_cabin_floor.gdshader")
 const STONE := preload("res://shaders/v048_stone.gdshader")
 const BALLAST := preload("res://shaders/v048_ballast.gdshader")
@@ -382,7 +385,7 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 			if not web and replacement is ShaderMaterial and replacement.shader in [ARCHITECTURE, STATION_GOLD] and (mesh.layers & 1) != 0:
 				# Keep the original small bevels and mouldings in the platform views.
 				mesh.lod_bias = 1.9
-			if replacement is ShaderMaterial and replacement.shader == STONE:
+			if replacement is ShaderMaterial and replacement.shader in [STONE, TRAIN_WHEEL]:
 				stone_surfaces[key] = replacement
 		if web and layer_mask == 2:
 			match mesh.name:
@@ -652,7 +655,15 @@ static func _railcar_paint(source_name: String) -> ShaderMaterial:
 	elif source_name.begins_with("精修｜底盘"):
 		part = 4
 	elif source_name.begins_with("精修｜钢轮"):
-		part = 5
+		var wheel := ShaderMaterial.new()
+		wheel.shader = TRAIN_WHEEL
+		wheel.resource_name = source_name
+		wheel.set_shader_parameter("wheel_albedo", WHEEL_ALBEDO)
+		wheel.set_shader_parameter("wheel_rmh", WHEEL_RMH)
+		wheel.set_shader_parameter("paint_radiance", GLASS_REFLECTION)
+		wheel.set_shader_parameter("dusk", OS.has_feature("web"))
+		wheel.set_shader_parameter("sun_from", SUN_FROM.normalized())
+		return wheel
 	elif OS.has_feature("web") and source_name.begins_with("精修｜列车包边"):
 		part = 6
 	elif OS.has_feature("web") and source_name.begins_with("精修｜列车紧固件"):

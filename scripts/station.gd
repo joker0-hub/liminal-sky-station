@@ -31,6 +31,8 @@ var base_glow_bloom := 0.06
 var native_cloud: MeshInstance3D
 var reflection: FloorReflection
 var stone_surfaces: Dictionary
+var wheel_surfaces: Dictionary
+var last_wheel_x := INF
 var reflecting := false
 var ambience: AudioStreamPlayer
 var metadata: Dictionary
@@ -72,7 +74,7 @@ func _ready() -> void:
 	stone_surfaces = Visuals.prepare_model(station, 1)
 	station_clock = StationClock.new()
 	station_clock.configure(station)
-	Visuals.prepare_model(train, 2)
+	wheel_surfaces = Visuals.prepare_model(train, 2)
 	Visuals.prepare_model(horizon, 4)
 	var environment := Visuals.build_environment(self)
 	world_env = environment
@@ -477,6 +479,10 @@ func _arrive_from_west() -> void:
 func _process(delta: float) -> void:
 	if web_budget:
 		web_budget.tick()
+	if not is_equal_approx(train.position.x, last_wheel_x):
+		last_wheel_x = train.position.x
+		for wheel_mat: ShaderMaterial in wheel_surfaces.values():
+			wheel_mat.set_shader_parameter("train_travel_x", last_wheel_x)
 	if station_clock and station_clock.update_from_system():
 		_sync_hud_clock()
 		if reflection:
