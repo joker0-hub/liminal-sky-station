@@ -5,11 +5,19 @@ const EYE_HEIGHT := 1.60
 const LOOK_SENSITIVITY := 0.00205
 const LOOK_RESPONSE := 42.0
 const MAX_MOUSE_DELTA := 160.0
+const STEP_CADENCE := 1.88
+const BOB_VERTICAL := 0.022
+const BOB_HORIZONTAL := 0.009
+const IDLE_BREATH := 0.0045
 
 var eye: Camera3D
 var walking := false
 var target_look := Vector2.ZERO
 var ignore_next_motion := false
+var stride_phase := 0.0
+var breath_elapsed := 0.0
+var bob_strength := 0.0
+var head_bob_offset := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -39,6 +47,9 @@ func _ready() -> void:
 func enter(spawn_point: Vector3, direction: Vector3) -> void:
 	global_position = spawn_point
 	velocity = Vector3.ZERO
+	stride_phase = 0.0
+	bob_strength = 0.0
+	head_bob_offset = Vector3.ZERO
 	target_look = Vector2(asin(clampf(direction.y, -1.0, 1.0)), atan2(-direction.x, -direction.z))
 	get_global_transform_interpolated()
 	reset_physics_interpolation()
@@ -66,8 +77,9 @@ func look_around(relative: Vector2) -> void:
 func _process(delta: float) -> void:
 	if not walking:
 		return
-	eye.global_position = get_global_transform_interpolated().origin + Vector3.UP * EYE_HEIGHT
-	var weight := 1.0 - exp(-LOOK_RESPONSE * minf(delta, 1.0 / 30.0))
+	var dt := minf(delta, 1.0 / 30.0)
+	breath_elapsed += dt
+	var weight := 1.0 - exp(-LOOK_RESPONSE * dt)
 	var pitch := lerpf(eye.rotation.x, target_look.x, weight)
 	var yaw := lerp_angle(eye.rotation.y, target_look.y, weight)
 	if absf(pitch - target_look.x) < 0.0001:
@@ -75,6 +87,23 @@ func _process(delta: float) -> void:
 	if absf(angle_difference(yaw, target_look.y)) < 0.0001:
 		yaw = target_look.y
 	eye.rotation = Vector3(pitch, yaw, 0.0)
+
+	# 依据实际水平移动速度推进步态相位，产生极克制的步行镜头呼吸感
+	var planar_speed := Vector2(velocity.x, velocity.z).length()
+	var speed_ratio := clampf(planar_speed / WALK_SPEED, 0.0, 1.0) if is_on_floor() else 0.0
+	bob_strength = lerpf(bob_strength, speed_ratio, 1.0 - exp(-9.5 * dt))
+	if speed_ratio > 0.14:
+		stride_phase += dt * PI * STEP_CADENCE * lerpf(0.68, 1.05, speed_ratio)
+	else:
+		stride_phase = move_toward(stride_phase, roundf(stride_phase / PI) * PI, dt * 4.0)
+
+	var walk_y := -absf(cos(stride_phase)) * BOB_VERTICAL * bob_strength + BOB_VERTICAL * 0.5 * bob_strength
+	var walk_x := sin(stride_phase) * BOB_HORIZONTAL * bob_strength
+	var idle_y := sin(breath_elapsed * 1.75) * IDLE_BREATH * (1.0 - bob_strength * 0.7)
+	var right_axis := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var target_bob := right_axis * walk_x + Vector3.UP * (walk_y + idle_y)
+	head_bob_offset = head_bob_offset.lerp(target_bob, 1.0 - exp(-14.0 * dt))
+	eye.global_position = get_global_transform_interpolated().origin + Vector3.UP * EYE_HEIGHT + head_bob_offset
 
 
 func _physics_process(delta: float) -> void:

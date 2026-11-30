@@ -19,9 +19,10 @@ void sky() {
 	float wide_glow = exp2((alignment - 1.0) * 42.0);
 	float horizon_warmth = smoothstep(-0.12, 0.28, ray.y) * (1.0 - smoothstep(0.16, 0.62, ray.y)) * smoothstep(0.15, 0.95, alignment);
 	if (dusk) {
-		COLOR += vec3(1.0, 0.80, 0.52) * (2.6 * disc);
-		COLOR += vec3(1.0, 0.64, 0.34) * (0.28 * inner_corona + 0.14 * wide_glow);
-		COLOR += vec3(1.0, 0.56, 0.36) * (0.12 * horizon_warmth);
+		// 克制太阳硬白点与日冕曝光，让桥拱仰视天空清澈柔和不刺眼
+		COLOR += vec3(1.0, 0.84, 0.62) * (0.85 * disc);
+		COLOR += vec3(1.0, 0.70, 0.44) * (0.14 * inner_corona + 0.10 * wide_glow);
+		COLOR += vec3(1.0, 0.60, 0.40) * (0.09 * horizon_warmth);
 	} else {
 		COLOR += vec3(1.0, 0.82, 0.58) * (6.2 * disc);
 		COLOR += vec3(1.0, 0.70, 0.44) * (0.22 * inner_corona + 0.08 * wide_glow);

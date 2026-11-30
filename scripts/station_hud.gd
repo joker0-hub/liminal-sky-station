@@ -8,6 +8,54 @@ signal walk_requested
 signal door_requested
 signal train_requested
 signal mute_requested
+signal ambience_requested
+signal bgm_requested
+
+
+## 极简四柱动态声波绘制控件，致敬设定图右下角 SOUND ON / OFF 风格。
+class SoundWaveIcon extends Control:
+	const BAR_COUNT := 4
+	const PHASE_OFFSETS := [0.0, 1.35, 2.7, 0.85]
+	const SPEED_SCALES := [3.6, 5.1, 4.3, 3.9]
+	const WEIGHTS := [0.68, 1.0, 0.84, 0.62]
+
+	var level := 0.0
+	var active_sound := true
+	var bar_color := Color("#ffe5be")
+	var muted_color := Color("#e9dfd066")
+	var phase := 0.0
+	var smoothed_level := 0.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(18, 14)
+		size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _process(delta: float) -> void:
+		if not is_visible_in_tree():
+			return
+		var dt := minf(delta, 0.05)
+		phase += dt
+		var target := level if active_sound else 0.0
+		smoothed_level = lerpf(smoothed_level, target, 1.0 - exp(-10.0 * dt))
+		queue_redraw()
+
+	func _draw() -> void:
+		var bar_w := 2.0
+		var gap := 2.5
+		var total_w := BAR_COUNT * bar_w + (BAR_COUNT - 1) * gap
+		var start_x := (size.x - total_w) * 0.5
+		var mid_y := size.y * 0.5
+		var max_h := size.y - 2.0
+		var col := bar_color if active_sound else muted_color
+		for i in BAR_COUNT:
+			var wave := 0.5 + 0.5 * sin(phase * SPEED_SCALES[i] + PHASE_OFFSETS[i])
+			var ratio := lerpf(0.18, 0.28 + 0.72 * wave * WEIGHTS[i], smoothed_level)
+			if not active_sound:
+				ratio = 0.16
+			var h := maxf(2.2, max_h * ratio)
+			var rect := Rect2(start_x + i * (bar_w + gap), mid_y - h * 0.5, bar_w, h)
+			draw_rect(rect, col, true)
 
 const INK := Color("#fff6ea")
 const GOLD := Color("#f0cb98")
@@ -46,11 +94,18 @@ var walk_button: Button
 var reset_button: Button
 var door_button: Button
 var train_button: Button
+var sound_dock: PanelContainer
 var mute_button: Button
+var sound_label: Label
+var sound_wave: SoundWaveIcon
+var ambience_button: Button
+var bgm_button: Button
 var toggle_button: Button
 var shot_buttons: Array[Button] = []
 var interface_hidden := false
 var muted := false
+var ambience_enabled := true
+var bgm_enabled := true
 var doors_open := false
 var active_index := 0
 var notice_tween: Tween
@@ -202,6 +257,31 @@ func play_fade_in(duration := 0.85) -> void:
 
 
 func _build_opening() -> void:
+	# 桌面端开场柔和暮蓝渐变暗角，抑制云海过曝并突出左下主标题
+	var scrim_tex := GradientTexture2D.new()
+	scrim_tex.width = 64
+	scrim_tex.height = 64
+	scrim_tex.fill = GradientTexture2D.FILL_LINEAR
+	scrim_tex.fill_from = Vector2(0.5, 0.0)
+	scrim_tex.fill_to = Vector2(0.5, 1.0)
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.22, 0.68, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.035, 0.078, 0.149, 0.16),
+		Color(0.035, 0.078, 0.149, 0.0),
+		Color(0.035, 0.078, 0.149, 0.0),
+		Color(0.035, 0.078, 0.149, 0.36),
+	])
+	scrim_tex.gradient = grad
+	var scrim := TextureRect.new()
+	scrim.name = "OpeningScrim"
+	scrim.texture = scrim_tex
+	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	opening.add_child(scrim)
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
 	var copy := VBoxContainer.new()
 	copy.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	copy.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -330,28 +410,73 @@ func _build_interface() -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	footer.add_child(hint)
 
-	# 右上角轻盈操作栏（声音与界面显隐）
+	# 右上角轻盈操作栏（动态声波声音控制组与界面显隐）
 	var top_actions := HBoxContainer.new()
 	top_actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_actions.alignment = BoxContainer.ALIGNMENT_END
+	top_actions.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	top_actions.add_theme_constant_override("separation", 8)
 	interface_root.add_child(top_actions)
 	top_actions.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	top_actions.offset_left = -224
+	top_actions.offset_left = -396
 	top_actions.offset_right = -24
 	top_actions.offset_top = 20
-	top_actions.offset_bottom = 54
+	top_actions.offset_bottom = 56
 
-	mute_button = _button("风声 开", 12)
+	sound_dock = PanelContainer.new()
+	sound_dock.name = "SoundControlDock"
+	sound_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sound_dock.add_theme_stylebox_override("panel", _panel(PANEL_BG, PANEL_EDGE, 18, Vector2(6, 3)))
+	top_actions.add_child(sound_dock)
+
+	var sound_row := HBoxContainer.new()
+	sound_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sound_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	sound_row.add_theme_constant_override("separation", 4)
+	sound_dock.add_child(sound_row)
+
+	mute_button = Button.new()
 	mute_button.name = "ToggleSound"
-	mute_button.custom_minimum_size = Vector2(76, 32)
-	mute_button.tooltip_text = "开启或静音环境风声（M）"
+	mute_button.focus_mode = Control.FOCUS_NONE
+	mute_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	mute_button.custom_minimum_size = Vector2(114, 28)
+	mute_button.tooltip_text = "一键静音或开启车站声景（M）"
 	mute_button.pressed.connect(func(): mute_requested.emit())
-	top_actions.add_child(mute_button)
+	sound_row.add_child(mute_button)
+
+	var mute_inner := HBoxContainer.new()
+	mute_inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mute_inner.alignment = BoxContainer.ALIGNMENT_CENTER
+	mute_inner.add_theme_constant_override("separation", 7)
+	mute_button.add_child(mute_inner)
+	mute_inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	sound_label = _label("SOUND ON", 11, GOLD_BRIGHT, bold)
+	sound_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mute_inner.add_child(sound_label)
+
+	sound_wave = SoundWaveIcon.new()
+	mute_inner.add_child(sound_wave)
+
+	sound_row.add_child(_divider(14))
+
+	ambience_button = _button("环境音", 12)
+	ambience_button.name = "ToggleAmbience"
+	ambience_button.custom_minimum_size = Vector2(56, 26)
+	ambience_button.tooltip_text = "开关高空风声与车厢底声"
+	ambience_button.pressed.connect(func(): ambience_requested.emit())
+	sound_row.add_child(ambience_button)
+
+	bgm_button = _button("BGM", 12)
+	bgm_button.name = "ToggleBgm"
+	bgm_button.custom_minimum_size = Vector2(52, 26)
+	bgm_button.tooltip_text = "开关车厢梦境 BGM"
+	bgm_button.pressed.connect(func(): bgm_requested.emit())
+	sound_row.add_child(bgm_button)
 
 	toggle_button = _button("隐藏界面", 12)
 	toggle_button.name = "ToggleInterface"
-	toggle_button.custom_minimum_size = Vector2(86, 32)
+	toggle_button.custom_minimum_size = Vector2(86, 34)
 	toggle_button.tooltip_text = "隐藏或显示界面（H）"
 	toggle_button.pressed.connect(toggle_interface)
 	top_actions.add_child(toggle_button)
@@ -366,7 +491,8 @@ func show_opening(show_intro: bool) -> void:
 func toggle_interface() -> void:
 	interface_hidden = not interface_hidden
 	chrome.visible = not interface_hidden
-	mute_button.visible = not interface_hidden
+	if sound_dock:
+		sound_dock.visible = not interface_hidden
 	toggle_button.text = "显示界面" if interface_hidden else "隐藏界面"
 	_style_top_buttons()
 
@@ -377,12 +503,29 @@ func update_clock_text(time_text: String) -> void:
 		clock_label.text = time_text
 
 
-## 同步静音状态显示。
-func set_muted(is_muted: bool) -> void:
+## 同步总静音、环境音与氛围乐状态显示。
+func set_audio_state(is_muted: bool, is_ambience_on: bool, is_bgm_on: bool) -> void:
 	muted = is_muted
-	if mute_button:
-		mute_button.text = "风声 关" if muted else "风声 开"
-		_style_top_buttons()
+	ambience_enabled = is_ambience_on
+	bgm_enabled = is_bgm_on
+	var any_active := not muted and (ambience_enabled or bgm_enabled)
+	if sound_label:
+		sound_label.text = "SOUND ON" if any_active else "SOUND OFF"
+		sound_label.label_settings.font_color = GOLD_BRIGHT if any_active else MUTED
+	if sound_wave:
+		sound_wave.active_sound = any_active
+	_style_top_buttons()
+
+
+## 兼容旧接口：同步总静音状态显示。
+func set_muted(is_muted: bool) -> void:
+	set_audio_state(is_muted, ambience_enabled, bgm_enabled)
+
+
+## 更新 HUD 动态声波柱的实时音频活跃度（0.0 ~ 1.0）。
+func set_sound_level(level: float) -> void:
+	if sound_wave:
+		sound_wave.level = clampf(level, 0.0, 1.0)
 
 
 ## 同步车门状态显示。
@@ -433,8 +576,13 @@ func show_message(message: String) -> void:
 
 
 func _style_top_buttons() -> void:
+	var any_active := not muted and (ambience_enabled or bgm_enabled)
 	if mute_button:
-		_style_pill_button(mute_button, not muted, false, true)
+		_style_pill_button(mute_button, any_active, true, false)
+	if ambience_button:
+		_style_pill_button(ambience_button, not muted and ambience_enabled, true, false)
+	if bgm_button:
+		_style_pill_button(bgm_button, not muted and bgm_enabled, true, false)
 	if toggle_button:
 		var subtle := interface_hidden
 		var bg := PANEL_BG_SOFT if subtle else PANEL_BG

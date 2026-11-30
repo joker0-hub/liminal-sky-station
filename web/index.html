@@ -5,7 +5,7 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>$GODOT_PROJECT_NAME</title>
 	$GODOT_HEAD_INCLUDE
-	<link rel="preload" href="./station-opening.webp?v=2k" as="image" type="image/webp" fetchpriority="high">
+	<link rel="preload" href="./station-opening.webp?v=2k5" as="image" type="image/webp" fetchpriority="high">
 	<link rel="preload" href="./liminal-opening-serif.ttf" as="font" type="font/ttf" crossorigin>
 	<style>
 		@font-face {
@@ -76,15 +76,15 @@
 			to { transform: scale(1.065) translate3d(-0.6%, -0.4%, 0); }
 		}
 
-		/* 电影级柔和暗角渐变：只烘托左下角文字与四周氛围，不压暗画面中央车站主体 */
+		/* 轻盈局部柔影：仅在左下角文字区背后柔和衬托可读性，保持站房、云海与天空清透明亮 */
 		.opening-scrim {
 			position: fixed;
 			inset: 0;
 			pointer-events: none;
 			background:
-				radial-gradient(ellipse 68% 58% at 14% 92%, rgba(8, 17, 30, 0.76) 0%, rgba(8, 17, 30, 0.36) 48%, rgba(8, 17, 30, 0) 80%),
-				linear-gradient(180deg, rgba(8, 16, 29, 0.36) 0%, rgba(8, 16, 29, 0) 24%, rgba(8, 16, 29, 0) 70%, rgba(8, 16, 29, 0.56) 100%);
-			transition: opacity 0.8s ease;
+				radial-gradient(ellipse 56% 48% at 14% 92%, rgba(9, 20, 38, 0.56) 0%, rgba(9, 20, 38, 0.24) 48%, rgba(9, 20, 38, 0) 78%),
+				linear-gradient(180deg, rgba(9, 20, 38, 0.16) 0%, rgba(9, 20, 38, 0) 18%, rgba(9, 20, 38, 0) 76%, rgba(9, 20, 38, 0.24) 100%);
+			transition: opacity 0.85s ease;
 		}
 		.opening-frame {
 			position: fixed;
@@ -333,7 +333,7 @@
 <body>
 	<canvas id="canvas" tabindex="-1" aria-label="天空车站实时场景" inert></canvas>
 	<main id="status">
-		<img class="opening-view" src="./station-opening.webp?v=2k" alt="" fetchpriority="high">
+		<img class="opening-view" src="./station-opening.webp?v=2k5" alt="" fetchpriority="high">
 		<div class="opening-scrim" aria-hidden="true"></div>
 		<div class="opening-frame" aria-hidden="true"></div>
 
@@ -381,6 +381,35 @@
 			<noscript>请启用 JavaScript 进入车站。</noscript>
 		</section>
 	</main>
+	<script>
+		// 捕获 Godot 创建的 AudioContext，确保点击「进入车站」按钮时立即解除浏览器自动播放挂起状态
+		(function hookAudioContext() {
+			const tracked = window.__liminalAudioContexts = [];
+			function wrap(Ctor) {
+				if (!Ctor || Ctor.__liminalWrapped) return Ctor;
+				const Wrapped = function(...args) {
+					const ctx = new Ctor(...args);
+					tracked.push(ctx);
+					return ctx;
+				};
+				Wrapped.prototype = Ctor.prototype;
+				Object.setPrototypeOf(Wrapped, Ctor);
+				Wrapped.__liminalWrapped = true;
+				return Wrapped;
+			}
+			if (window.AudioContext) window.AudioContext = wrap(window.AudioContext);
+			if (window.webkitAudioContext) window.webkitAudioContext = wrap(window.webkitAudioContext);
+			window.unlockStationAudio = function() {
+				for (const ctx of tracked) {
+					if (ctx && ctx.state !== 'running') {
+						ctx.resume().catch(() => {});
+					}
+				}
+			};
+			window.addEventListener('pointerdown', window.unlockStationAudio, { passive: true, capture: true });
+			window.addEventListener('keydown', window.unlockStationAudio, { passive: true, capture: true });
+		})();
+	</script>
 	<script src="$GODOT_URL"></script>
 	<script>
 		const canvas = document.querySelector('#canvas');
@@ -482,10 +511,12 @@
 			if (!enterStation) return;
 			const cb = enterStation;
 			enterStation = null;
+			window.unlockStationAudio?.();
 			canvas.inert = false;
 			canvas.focus({ preventScroll: true });
 			status.classList.add('is-leaving');
 			cb();
+			setTimeout(() => { window.unlockStationAudio?.(); }, 120);
 			setTimeout(() => { status.hidden = true; }, 800);
 		});
 		retry.addEventListener('click', () => location.reload());

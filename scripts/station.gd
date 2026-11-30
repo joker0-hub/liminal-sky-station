@@ -8,6 +8,7 @@ const FloorReflection := preload("res://scripts/floor_reflection.gd")
 const BoardingMotion := preload("res://scripts/boarding_motion.gd")
 const WebRenderBudget := preload("res://scripts/web_render_budget.gd")
 const AmbientLife := preload("res://scripts/ambient_life.gd")
+const Soundscape := preload("res://scripts/station_soundscape.gd")
 const KEYS := ["platform", "overlook", "viaduct", "carriage"]
 const CAPTURE_KEYS := ["platform", "overlook", "viaduct", "carriage"]
 # Track-side overview matched to the station clock and bridge lamps in the reference.
@@ -33,8 +34,9 @@ var reflection: FloorReflection
 var stone_surfaces: Dictionary
 var wheel_surfaces: Dictionary
 var last_wheel_x := INF
+var last_train_audio_x := 0.0
 var reflecting := false
-var ambience: AudioStreamPlayer
+var soundscape: Node
 var metadata: Dictionary
 var walkable: Dictionary
 var boarding: BoardingMotion
@@ -58,7 +60,6 @@ var opening_base_position := Vector3.ZERO
 var opening_base_rotation := Quaternion.IDENTITY
 var opening_elapsed := 0.0
 var camera_tween: Tween
-var ambience_muted := false
 var last_hud_minute := -1
 
 const ENTRANCE_DURATION := 3.65
@@ -106,8 +107,11 @@ func _ready() -> void:
 	var boarding_tracks := Visuals.read_json("res://assets/v048/boarding-v048.json")
 	boarding_available = boarding.configure(train, boarding_tracks, metadata["doors"])
 	_bind_movement_keys()
+	soundscape = Soundscape.new()
+	soundscape.name = "StationSoundscape"
+	add_child(soundscape)
 	if not OS.has_feature("web"):
-		_add_ambience()
+		soundscape.activate()
 
 	hud = StationHUD.new()
 	hud.name = "StationHUD"
@@ -118,6 +122,9 @@ func _ready() -> void:
 	hud.door_requested.connect(request_door)
 	hud.train_requested.connect(run_train_cycle)
 	hud.mute_requested.connect(toggle_mute)
+	hud.ambience_requested.connect(toggle_ambience)
+	hud.bgm_requested.connect(toggle_bgm)
+	_sync_audio_hud()
 	_sync_hud_clock()
 
 	print("Loaded v048 station, railcars and distant scenery. Boarding animations ready: ", boarding_available)
@@ -165,10 +172,11 @@ func enter_station() -> void:
 	if not opening_active:
 		return
 	opening_active = false
+	# 借由用户点击「进入车站」的手势上下文立刻激活 Web Audio 空间声景
+	if is_instance_valid(soundscape):
+		soundscape.activate()
 	# 无头模式直接跳过过场进入月台
 	if DisplayServer.get_name() == "headless":
-		if OS.has_feature("web"):
-			_add_ambience()
 		hud.show_opening(false)
 		select_view(0, true)
 		_start_first_arrival()
@@ -188,6 +196,7 @@ func enter_station() -> void:
 			stone.set_shader_parameter("reflect_deck", false)
 	train_in_motion = true
 	train.position.x = WEST_APPROACH_X
+	last_train_audio_x = WEST_APPROACH_X
 	active_view = 0
 	walker.walking = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -242,8 +251,8 @@ func _finish_entrance_cinematic(instant := false) -> void:
 	_pose_camera("platform")
 	_update_hud()
 	hud.finish_entrance_cinematic(instant)
-	if OS.has_feature("web") and not is_instance_valid(ambience):
-		_add_ambience()
+	if is_instance_valid(soundscape):
+		soundscape.activate()
 	if not entrance_train_started:
 		entrance_train_started = true
 		_arrive_from_west()
@@ -266,26 +275,36 @@ func _bind_movement_keys() -> void:
 		InputMap.action_add_event(action, input)
 
 
-func _add_ambience() -> void:
-	if "--capture-dir" in OS.get_cmdline_user_args() or DisplayServer.get_name() == "headless":
-		return
-	ambience = AudioStreamPlayer.new()
-	var stream := preload("res://assets/reference/station-wind.mp3").duplicate() as AudioStreamMP3
-	stream.loop = true
-	ambience.stream = stream
-	ambience.volume_db = -80.0 if ambience_muted else -21.0
-	add_child(ambience)
-	ambience.play()
+func _sync_audio_hud() -> void:
+	if hud and is_instance_valid(soundscape):
+		hud.set_audio_state(soundscape.muted, soundscape.ambience_enabled, soundscape.bgm_enabled)
 
 
-## 切换环境风声静音状态并同步 HUD 显示。
+## 切换总声音静音状态并同步 HUD 声波控件。
 func toggle_mute() -> void:
-	ambience_muted = not ambience_muted
-	if is_instance_valid(ambience):
-		ambience.volume_db = -80.0 if ambience_muted else -21.0
-	if hud:
-		hud.set_muted(ambience_muted)
-	_notice("环境风声已静音" if ambience_muted else "已开启高空风声")
+	if not is_instance_valid(soundscape):
+		return
+	var is_muted: bool = soundscape.toggle_mute()
+	_sync_audio_hud()
+	_notice("声音已静音" if is_muted else "已开启车站声景")
+
+
+## 切换高空风声与环境音层。
+func toggle_ambience() -> void:
+	if not is_instance_valid(soundscape):
+		return
+	var enabled: bool = soundscape.toggle_ambience()
+	_sync_audio_hud()
+	_notice("已开启高空环境音" if enabled else "已关闭高空环境音")
+
+
+## 切换车厢钢琴 / 八音盒氛围音乐。
+func toggle_bgm() -> void:
+	if not is_instance_valid(soundscape):
+		return
+	var enabled: bool = soundscape.toggle_bgm()
+	_sync_audio_hud()
+	_notice("已开启梦境 BGM" if enabled else "已关闭梦境 BGM")
 
 
 func _sync_hud_clock() -> void:
@@ -415,6 +434,8 @@ func _set_doors(open: bool) -> void:
 		hud.set_doors_open(doors_open)
 	if not open:
 		_set_boarding(false)
+	if is_instance_valid(soundscape):
+		soundscape.play_door_motion(open)
 	boarding.play(BoardingMotion.DEPLOY if open else BoardingMotion.RETRACT)
 	await boarding.animation_finished
 	if doors_open:
@@ -462,6 +483,8 @@ func run_train_cycle() -> void:
 
 func _arrive_from_west() -> void:
 	_notice("列车正从西侧进站")
+	if is_instance_valid(soundscape):
+		soundscape.play_arrival_chime()
 	# Match the speed at the transition from coasting to quadratic braking.
 	var speed := absf(WEST_APPROACH_X) / (ARRIVAL_CRUISE_TIME + ARRIVAL_BRAKING_TIME * 0.5)
 	var braking_start := -speed * ARRIVAL_BRAKING_TIME * 0.5
@@ -469,6 +492,8 @@ func _arrive_from_west() -> void:
 	arrival.tween_property(train, "position:x", braking_start, ARRIVAL_CRUISE_TIME)
 	arrival.tween_property(train, "position:x", 0.0, ARRIVAL_BRAKING_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	await arrival.finished
+	if is_instance_valid(soundscape):
+		soundscape.play_air_brake()
 	_notice("列车已停稳，踏梯展开中" if boarding_available else "列车已停稳")
 	await _set_doors(true)
 	train_in_motion = false
@@ -485,8 +510,24 @@ func _process(delta: float) -> void:
 			wheel_mat.set_shader_parameter("train_travel_x", last_wheel_x)
 	if station_clock and station_clock.update_from_system():
 		_sync_hud_clock()
+		var chime_event := station_clock.consume_chime_event()
+		if not chime_event.is_empty() and not opening_active and is_instance_valid(soundscape):
+			var is_half := chime_event == "half"
+			soundscape.play_clock_chime(is_half)
+			var local_now := Time.get_time_dict_from_system()
+			_notice(("半点钟声 · %02d:%02d" if is_half else "正点钟声 · %02d:%02d") % [int(local_now.hour), int(local_now.minute)])
 		if reflection:
 			reflection.needs_refresh = true
+	if is_instance_valid(soundscape):
+		var dt_safe := maxf(delta, 0.001)
+		var delta_x := absf(train.position.x - last_train_audio_x)
+		last_train_audio_x = train.position.x
+		# 过滤瞬移复位帧，仅把连续平滑行驶速度送入铁轨低鸣调制
+		var train_speed := (delta_x / dt_safe) if delta_x < 5.0 else 0.0
+		soundscape.update_train_motion(train.position.x, train_speed, train_in_motion and train_speed > 0.08, delta)
+		soundscape.update_spatial_mix(walker.walking, walker.global_position, active_view, delta)
+		if hud:
+			hud.set_sound_level(soundscape.get_visualizer_level())
 	if opening_active and opening_base_position != Vector3.ZERO:
 		# 开场待机时采用极舒缓的电影航拍呼吸漂移，避免静态画面生硬
 		opening_elapsed += delta
@@ -523,8 +564,8 @@ func _process(delta: float) -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(ambience):
-		ambience.stop()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(soundscape):
+		soundscape.stop_all()
 
 
 func _physics_process(_delta: float) -> void:
