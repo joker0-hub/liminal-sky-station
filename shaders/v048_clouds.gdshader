@@ -40,16 +40,16 @@ void fragment() {
 	float transmission = 1.0;
 	float illumination = 0.0;
 	float elevation = 0.0;
-	float drift_phase = TIME * 0.14;
-	float gust_phase = TIME * 0.085;
+	// 在循环外计算时间相位，循环内改用零三角函数的轻量折线波，保障 WebGL 2 高帧率
+	float drift_t = TIME * 0.022;
+	float gust_t = TIME * 0.014;
+	vec3 global_sway = vec3(sin(TIME * 0.09) * 0.008, sin(TIME * 0.065) * 0.005, cos(TIME * 0.08) * 0.007);
 	for (int step_index = 0; step_index < march_steps; step_index++) {
 		if (distance_along_ray > end || transmission < 0.009) break;
-		// 在保持桥墩云谷构图的同时，对桥下体积云施加低频缓慢翻涌与漂移
 		float edge_fade = smoothstep(0.0, 0.10, min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z)));
-		vec3 sample_uvw = uvw;
-		sample_uvw.x += (sin(uvw.z * 7.5 + drift_phase) * 0.011 + sin(uvw.y * 5.2 - gust_phase) * 0.006) * edge_fade;
-		sample_uvw.z += cos(uvw.x * 6.8 - drift_phase * 0.85) * 0.009 * edge_fade;
-		sample_uvw.y += sin(uvw.x * 5.0 + uvw.z * 4.0 + gust_phase) * 0.007 * edge_fade;
+		float wave_x = abs(fract(uvw.z * 1.15 + drift_t) - 0.5) * 4.0 - 1.0;
+		float wave_z = abs(fract(uvw.x * 1.05 - gust_t) - 0.5) * 4.0 - 1.0;
+		vec3 sample_uvw = uvw + (global_sway + vec3(wave_x * 0.009, (wave_x + wave_z) * 0.003, wave_z * 0.008)) * edge_fade;
 		vec2 data = textureLod(cloud_field, sample_uvw, 0.0).rg;
 		if (data.r > 0.0) {
 			float contribution = transmission * (1.0 - exp(-data.r * absorption));

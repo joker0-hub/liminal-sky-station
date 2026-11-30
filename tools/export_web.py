@@ -30,8 +30,13 @@ def limit_textures(staged_project):
 
     for source in (staged_project / "assets/textures").glob("*.exr.import"):
         settings = source.read_text(encoding="utf-8")
-        # The glass shader samples a blurred sky. Preserve extra detail in the visible sky and floor bakes.
-        limit = {"sky-glass-v048.exr": 768, "sky-v048.exr": 1024}.get(source.name.removesuffix(".import"), 2048)
+        # 玻璃反射采样模糊天空；石板光照与湿度粗糙度为低频遮罩，1024 兼顾精细度与更快网页加载。
+        limit = {
+            "sky-glass-v048.exr": 768,
+            "sky-v048.exr": 1024,
+            "stone-light.exr": 1024,
+            "stone-surface.exr": 1024,
+        }.get(source.name.removesuffix(".import"), 1024)
         settings = settings.replace("process/size_limit=0", f"process/size_limit={limit}")
         source.write_text(settings, encoding="utf-8")
 

@@ -22,16 +22,21 @@ const SELECTED_EDGE := Color("#f2cd9ecc")
 const HOVER_BG := Color("#1e344db8")
 const COMPASS := preload("res://assets/reference/compass.png")
 const OPENING_LETTERING := preload("res://assets/fonts/liminal-opening-serif.ttf")
-const INTERFACE_LETTERING := preload("res://assets/fonts/liminal-sans.ttf")
+const INTERFACE_REGULAR := preload("res://assets/fonts/liminal-sans.otf")
+const INTERFACE_BOLD := preload("res://assets/fonts/liminal-sans-bold.otf")
 const VIEW_LABELS := ["月台", "云海", "桥拱", "车厢"]
 const VIEW_NAMES := ["PlatformView", "CloudView", "ViaductView", "CarriageView"]
 
-var sans: FontVariation
-var bold: FontVariation
+var sans: Font
+var bold: Font
 var opening: Control
 var interface_root: Control
 var chrome: Control
 var fade_curtain: ColorRect
+var dream_veil: ColorRect
+var letterbox_top: ColorRect
+var letterbox_bottom: ColorRect
+var cinematic_title: Label
 var mode_label: Label
 var clock_label: Label
 var hint: Label
@@ -49,6 +54,7 @@ var muted := false
 var doors_open := false
 var active_index := 0
 var notice_tween: Tween
+var cinematic_tween: Tween
 
 
 func _ready() -> void:
@@ -58,17 +64,121 @@ func _ready() -> void:
 	if not OS.has_feature("web"):
 		_build_opening()
 	_build_interface()
+	_build_cinematic_overlay()
 	_build_fade_curtain()
 	interface_root.hide()
 
 
 func _set_fonts() -> void:
-	sans = FontVariation.new()
-	sans.base_font = INTERFACE_LETTERING
-	sans.variation_opentype = {"wght": 450}
-	bold = FontVariation.new()
-	bold.base_font = INTERFACE_LETTERING
-	bold.variation_opentype = {"wght": 600}
+	sans = INTERFACE_REGULAR
+	bold = INTERFACE_BOLD
+
+
+func _build_cinematic_overlay() -> void:
+	# 梦幻暖金光纱层（入站穿越云海时柔和呼吸）
+	dream_veil = ColorRect.new()
+	dream_veil.name = "DreamVeil"
+	dream_veil.color = Color("#ffdfb5")
+	dream_veil.modulate.a = 0.0
+	dream_veil.visible = false
+	dream_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(dream_veil)
+	dream_veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	# 电影宽银幕上下黑边
+	letterbox_top = ColorRect.new()
+	letterbox_top.name = "LetterboxTop"
+	letterbox_top.color = Color("#060e1ae6")
+	letterbox_top.visible = false
+	letterbox_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(letterbox_top)
+	letterbox_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	letterbox_top.offset_top = -52
+	letterbox_top.offset_bottom = 0
+
+	letterbox_bottom = ColorRect.new()
+	letterbox_bottom.name = "LetterboxBottom"
+	letterbox_bottom.color = Color("#060e1ae6")
+	letterbox_bottom.visible = false
+	letterbox_bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(letterbox_bottom)
+	letterbox_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	letterbox_bottom.offset_top = 0
+	letterbox_bottom.offset_bottom = 52
+
+	# 入站过渡期中央极简铭文
+	cinematic_title = _label("L I M I N A L   S K Y   S T A T I O N   ·   P L A T F O R M   0 1", 13, GOLD_BRIGHT, bold, true)
+	cinematic_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cinematic_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cinematic_title.modulate.a = 0.0
+	cinematic_title.visible = false
+	add_child(cinematic_title)
+	cinematic_title.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	cinematic_title.offset_top = -94
+	cinematic_title.offset_bottom = -56
+
+
+## 开启入站梦幻过场覆盖层（宽银幕黑边 + 暖金梦境轻纱 + 极简铭文）。
+func begin_entrance_cinematic() -> void:
+	if cinematic_tween and cinematic_tween.is_valid():
+		cinematic_tween.kill()
+	opening.visible = false
+	interface_root.visible = false
+	letterbox_top.visible = true
+	letterbox_bottom.visible = true
+	letterbox_top.offset_top = -52
+	letterbox_top.offset_bottom = 0
+	letterbox_bottom.offset_top = 0
+	letterbox_bottom.offset_bottom = 52
+	dream_veil.visible = true
+	dream_veil.modulate.a = 0.0
+	cinematic_title.visible = true
+	cinematic_title.modulate.a = 0.0
+
+	cinematic_tween = create_tween().set_parallel(true)
+	cinematic_tween.tween_property(letterbox_top, "offset_top", 0.0, 0.72).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	cinematic_tween.tween_property(letterbox_top, "offset_bottom", 44.0, 0.72).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	cinematic_tween.tween_property(letterbox_bottom, "offset_top", -44.0, 0.72).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	cinematic_tween.tween_property(letterbox_bottom, "offset_bottom", 0.0, 0.72).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	cinematic_tween.tween_property(cinematic_title, "modulate:a", 0.88, 0.95).set_delay(0.35).set_ease(Tween.EASE_OUT)
+
+
+## 在过场动画中实时更新暖金梦境轻纱透明度（0.0 ~ 1.0）。
+func set_dream_veil_alpha(alpha: float) -> void:
+	if dream_veil:
+		dream_veil.visible = alpha > 0.002
+		dream_veil.modulate.a = clampf(alpha, 0.0, 0.35)
+
+
+## 结束入站梦幻过场：收起电影黑边与光纱，柔和淡入常规控制界面。
+func finish_entrance_cinematic(instant := false) -> void:
+	if cinematic_tween and cinematic_tween.is_valid():
+		cinematic_tween.kill()
+	if instant:
+		letterbox_top.visible = false
+		letterbox_bottom.visible = false
+		dream_veil.visible = false
+		dream_veil.modulate.a = 0.0
+		cinematic_title.visible = false
+		interface_root.visible = true
+		interface_root.modulate.a = 1.0
+		return
+	interface_root.visible = true
+	interface_root.modulate.a = 0.0
+	cinematic_tween = create_tween().set_parallel(true)
+	cinematic_tween.tween_property(letterbox_top, "offset_top", -52.0, 0.68).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	cinematic_tween.tween_property(letterbox_top, "offset_bottom", 0.0, 0.68).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	cinematic_tween.tween_property(letterbox_bottom, "offset_top", 0.0, 0.68).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	cinematic_tween.tween_property(letterbox_bottom, "offset_bottom", 52.0, 0.68).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	cinematic_tween.tween_property(dream_veil, "modulate:a", 0.0, 0.55).set_ease(Tween.EASE_OUT)
+	cinematic_tween.tween_property(cinematic_title, "modulate:a", 0.0, 0.45).set_ease(Tween.EASE_OUT)
+	cinematic_tween.tween_property(interface_root, "modulate:a", 1.0, 0.72).set_delay(0.18).set_ease(Tween.EASE_OUT)
+	cinematic_tween.chain().tween_callback(func():
+		letterbox_top.visible = false
+		letterbox_bottom.visible = false
+		dream_veil.visible = false
+		cinematic_title.visible = false
+	)
 
 
 func _build_fade_curtain() -> void:

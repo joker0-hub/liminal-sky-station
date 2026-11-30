@@ -26,6 +26,8 @@ const ARRIVAL_BRAKING_TIME := 3.6
 @onready var walker = $Walker
 
 var hud: CanvasLayer
+var world_env: Environment
+var base_glow_bloom := 0.06
 var native_cloud: MeshInstance3D
 var reflection: FloorReflection
 var stone_surfaces: Dictionary
@@ -39,6 +41,12 @@ var doors_open := false
 var train_in_motion := false
 var active_view := 0
 var opening_active := true
+var entrance_active := false
+var entrance_elapsed := 0.0
+var entrance_train_started := false
+var entrance_start_pos := Vector3.ZERO
+var entrance_start_rot := Quaternion.IDENTITY
+var entrance_start_fov := 45.75
 var last_walk_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var notice_sequence := 0
 var station_clock: StationClock
@@ -50,6 +58,8 @@ var opening_elapsed := 0.0
 var camera_tween: Tween
 var ambience_muted := false
 var last_hud_minute := -1
+
+const ENTRANCE_DURATION := 3.65
 
 
 func _ready() -> void:
@@ -65,6 +75,8 @@ func _ready() -> void:
 	Visuals.prepare_model(train, 2)
 	Visuals.prepare_model(horizon, 4)
 	var environment := Visuals.build_environment(self)
+	world_env = environment
+	base_glow_bloom = environment.glow_bloom
 	if DisplayServer.get_name() != "headless":
 		reflection = FloorReflection.new()
 		reflection.name = "DeckReflection"
@@ -132,12 +144,89 @@ func enter_station() -> void:
 	if not opening_active:
 		return
 	opening_active = false
-	hud.show_opening(false)
-	hud.play_fade_in(0.85)
-	select_view(0, true)
 	if OS.has_feature("web"):
 		_add_ambience()
-	_start_first_arrival()
+	# 无头模式直接跳过过场进入月台
+	if DisplayServer.get_name() == "headless":
+		hud.show_opening(false)
+		select_view(0, true)
+		_start_first_arrival()
+		return
+	# 开启梦幻云海穿越入站过渡动画（落定为月台全景观景视角，不直接锁入第一人称）
+	entrance_active = true
+	entrance_elapsed = 0.0
+	entrance_train_started = false
+	entrance_start_pos = framing.position
+	entrance_start_rot = framing.quaternion
+	entrance_start_fov = framing.fov
+	framing.far = 1800.0
+	train_in_motion = true
+	train.position.x = WEST_APPROACH_X
+	active_view = 0
+	walker.walking = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	hud.begin_entrance_cinematic()
+
+
+func _step_entrance_cinematic(delta: float) -> void:
+	entrance_elapsed += delta
+	var raw_t := clampf(entrance_elapsed / ENTRANCE_DURATION, 0.0, 1.0)
+	# 三次平滑 S 曲线，起飞轻盈、穿过拱顶流畅、落地月台舒缓定格
+	var t := raw_t * raw_t * (3.0 - 2.0 * raw_t)
+	var target := _camera_target("platform")
+	var p0 := entrance_start_pos
+	var p1 := Vector3(50.5, 14.2, 22.5)
+	var p2 := Vector3(44.2, 14.6, 4.8)
+	var p3: Vector3 = target["position"]
+	var inv := 1.0 - t
+	var pos := (inv * inv * inv) * p0 \
+		+ (3.0 * inv * inv * t) * p1 \
+		+ (3.0 * inv * t * t) * p2 \
+		+ (t * t * t) * p3
+	framing.position = pos
+
+	# 前中段凝望桥拱与金色拱顶大厅，后半程无缝四元数过渡到月台精准构图朝向
+	var look_focus := Vector3(17.5, 14.2, -1.2).lerp(Vector3(10.0, 12.6, -0.4), smoothstep(0.0, 0.85, t))
+	var look_dir := (look_focus - pos).normalized()
+	var look_quat := Basis.looking_at(look_dir, Vector3.UP).get_rotation_quaternion()
+	var target_rot: Quaternion = target["rotation"]
+	var rot_blend_start := smoothstep(0.0, 0.32, t)
+	var rot_blend_end := smoothstep(0.46, 1.0, t)
+	var mid_rot := entrance_start_rot.slerp(look_quat, rot_blend_start)
+	framing.quaternion = mid_rot.slerp(target_rot, rot_blend_end).normalized()
+
+	# 视野呼吸感：穿行云海与拱顶时轻微舒展，落定月台时柔和收拢
+	var target_fov: float = target["fov"]
+	var fov_swell := sin(t * PI) * 8.0
+	framing.fov = lerpf(entrance_start_fov, target_fov, t) + fov_swell
+
+	# 穿过云雾光幕的暖金梦境光晕起伏（零额外渲染通道，极流畅）
+	var veil_pulse := sin(clampf((raw_t - 0.14) / 0.68, 0.0, 1.0) * PI)
+	hud.set_dream_veil_alpha(veil_pulse * veil_pulse * 0.20)
+	if world_env:
+		world_env.glow_bloom = base_glow_bloom + veil_pulse * 0.12
+
+	# 滑入站房大厅之际触发列车缓缓从西侧驶入月台，落定时刚好迎接列车进站
+	if not entrance_train_started and raw_t >= 0.45:
+		entrance_train_started = true
+		_arrive_from_west()
+
+	if raw_t >= 1.0:
+		_finish_entrance_cinematic(false)
+
+
+func _finish_entrance_cinematic(instant := false) -> void:
+	if not entrance_active:
+		return
+	entrance_active = false
+	if world_env:
+		world_env.glow_bloom = base_glow_bloom
+	if not entrance_train_started:
+		entrance_train_started = true
+		_arrive_from_west()
+	_pose_camera("platform")
+	_update_hud()
+	hud.finish_entrance_cinematic(instant)
 
 
 func _start_first_arrival() -> void:
@@ -386,11 +475,13 @@ func _process(delta: float) -> void:
 		var pitch_nudge := Quaternion(Vector3.RIGHT, cos(opening_elapsed * 0.21) * 0.006)
 		framing.position = opening_base_position + drift
 		framing.quaternion = (yaw_nudge * opening_base_rotation * pitch_nudge).normalized()
+	elif entrance_active:
+		_step_entrance_cinematic(delta)
 	elif active_view == 3 and not walker.walking and (not camera_tween or not camera_tween.is_valid()):
 		# 停留在车厢机位时，实时跟随列车驶入或驶离月台
 		var base_carriage := Visuals.vector(metadata["cameras"]["carriage"]["position"])
 		framing.position = Vector3(base_carriage.x + train.position.x, base_carriage.y, base_carriage.z)
-	if not opening_active and active_view == 1 and get_window().has_focus():
+	if not opening_active and not entrance_active and active_view == 1 and get_window().has_focus():
 		var planar := Input.get_vector("walk_left", "walk_right", "walk_forward", "walk_back")
 		var vertical := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
 		var movement := framing.basis * Vector3(planar.x, 0, planar.y) + Vector3.UP * vertical
@@ -399,7 +490,7 @@ func _process(delta: float) -> void:
 	if walker.walking and Input.mouse_mode != last_walk_mouse_mode:
 		_update_hud()
 	if reflection:
-		var moving_scene := train_in_motion or boarding.is_playing()
+		var moving_scene := train_in_motion or boarding.is_playing() or entrance_active
 		var enabled := reflection.follow(get_viewport().get_camera_3d(), walker.walking, moving_scene)
 		if reflecting != enabled:
 			reflecting = enabled
@@ -421,6 +512,13 @@ func _physics_process(_delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if opening_active:
 		return
+	if entrance_active:
+		# 入站动画期间点击或按键可优雅跳过直达月台观景视角，绝不误入第一人称
+		if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) \
+				or (event is InputEventKey and event.pressed and not event.echo):
+			_finish_entrance_cinematic(false)
+			get_viewport().set_input_as_handled()
+		return
 	if active_view == 1 and _cloud_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -428,7 +526,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		walker.look_around(event.screen_relative)
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if (active_view == 0 or active_view == 3) and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		# 仅在已进入步行探索且光标释放时，点击画面才重新捕获光标；默认观景态不再误触直接进入第一人称
+		if walker.walking and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			begin_walk()
 		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
