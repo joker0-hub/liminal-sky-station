@@ -16,19 +16,19 @@ static func install(target: Node3D) -> void:
 	_add_sky_birds(life_root)
 
 
-## 在主拱窗斜射光束区域内布置细腻克制的琥珀金浮尘（避开高处拱顶深蓝玻璃）。
+## 在主拱窗斜射光束与月台前中景空气域内布置双层暖金浮尘。
 static func _add_sunbeam_dust(parent: Node3D) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4802026
 
-	var count := 115
+	var count := 240
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
 	var mat := ShaderMaterial.new()
 	mat.shader = DUST_SHADER
 	mat.render_priority = -8
 	mat.set_shader_parameter("sun_from", SUN_FROM.normalized())
-	mat.set_shader_parameter("brightness", 0.86 if OS.has_feature("web") else 0.72)
+	mat.set_shader_parameter("brightness", 1.65 if OS.has_feature("web") else 1.38)
 	quad.material = mat
 
 	var mm := MultiMesh.new()
@@ -39,27 +39,34 @@ static func _add_sunbeam_dust(parent: Node3D) -> void:
 
 	for i in count:
 		var pos: Vector3
-		if i < 90:
-			# 精准集中在右侧拱窗斜射进来的低中空光柱内，不漂浮到上方拱顶玻璃
+		if i < 105:
+			# 前中景斜光核心带（进站落定月台时眼前最直观的暖金光尘层）
 			var along := rng.randf()
-			var bx := rng.randf_range(15.5, 30.8)
-			var by := lerpf(14.8, 10.95, along) + rng.randf_range(-0.55, 0.55)
-			var bz := lerpf(-3.65, 1.35, along) + rng.randf_range(-0.45, 0.45)
-			pos = Vector3(bx, clampf(by, 10.85, 15.2), clampf(bz, -3.85, 1.6))
+			var bx := rng.randf_range(20.0, 33.6)
+			var by := lerpf(15.2, 10.9, along) + rng.randf_range(-0.65, 0.65)
+			var bz := lerpf(-3.65, 2.25, along) + rng.randf_range(-0.65, 0.65)
+			pos = Vector3(bx, clampf(by, 10.85, 15.6), clampf(bz, -3.85, 2.5))
+		elif i < 190:
+			# 中远景拱窗光束带
+			var along := rng.randf()
+			var bx := rng.randf_range(12.0, 26.5)
+			var by := lerpf(15.8, 10.9, along) + rng.randf_range(-0.7, 0.7)
+			var bz := lerpf(-3.75, 2.1, along) + rng.randf_range(-0.6, 0.6)
+			pos = Vector3(bx, clampf(by, 10.85, 16.0), clampf(bz, -3.9, 2.3))
 		else:
-			# 月台远端走廊稀疏微尘
+			# 其余月台走廊稀疏光尘，步行漫游时全程有金色微尘相伴
 			pos = Vector3(
-				rng.randf_range(4.0, 26.0),
-				rng.randf_range(11.0, 14.2),
-				rng.randf_range(-3.4, 1.2)
+				rng.randf_range(2.0, 35.0),
+				rng.randf_range(10.95, 14.8),
+				rng.randf_range(-3.6, 2.2)
 			)
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
 		# custom: x=相位种子, y=速度倍率, z=微粒尺寸, w=摇曳半径
 		mm.set_instance_custom_data(i, Color(
 			rng.randf(),
-			rng.randf_range(0.60, 1.25),
-			rng.randf_range(0.016, 0.036),
-			rng.randf_range(0.10, 0.24)
+			rng.randf_range(0.65, 1.30),
+			rng.randf_range(0.045, 0.095),
+			rng.randf_range(0.16, 0.34)
 		))
 
 	var node := MultiMeshInstance3D.new()

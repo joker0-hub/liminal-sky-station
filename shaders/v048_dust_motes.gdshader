@@ -3,10 +3,11 @@ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled, 
 
 #include "compat_color.gdshaderinc"
 
-// 拱窗斜光束内的细腻琥珀金浮尘微粒（纯 GPU 顶点动画 + Billboard）
+// 拱窗斜光束内的双层暖金浮尘微粒（亮金星芯 + 琥珀外晕，纯 GPU 顶点动画）
 uniform vec3 sun_from = vec3(-0.69, 0.45, -0.56);
-uniform vec3 dust_color = vec3(1.0, 0.74, 0.34);
-uniform float brightness = 0.82;
+uniform vec3 dust_core_color = vec3(1.0, 0.90, 0.56);
+uniform vec3 dust_halo_color = vec3(1.0, 0.62, 0.20);
+uniform float brightness = 1.35;
 
 varying float mote_alpha;
 
@@ -30,14 +31,14 @@ void vertex() {
 	);
 	vec3 world_pos = base_pos + sway;
 
-	// 距离相机过近或过远时柔和隐去，避免挡视线或远处发白噪点
+	// 距离相机过近或过远时柔和隐去，保证中前月台与拱窗斜光内清晰可见
 	float cam_dist = distance(CAMERA_POSITION_WORLD, world_pos);
-	float dist_fade = smoothstep(2.6, 5.2, cam_dist) * (1.0 - smoothstep(19.0, 30.0, cam_dist));
+	float dist_fade = smoothstep(1.2, 3.2, cam_dist) * (1.0 - smoothstep(24.0, 38.0, cam_dist));
 
-	// 迎向阳光方向时微粒更加明亮，并伴随轻柔闪烁
+	// 迎向阳光方向时微粒更通透，并伴随轻柔闪烁
 	vec3 view_dir = normalize(world_pos - CAMERA_POSITION_WORLD);
-	float scatter = 0.38 + 0.62 * smoothstep(-0.2, 0.88, dot(view_dir, normalize(sun_from)));
-	float twinkle = 0.45 + 0.55 * sin(TIME * (1.3 + speed * 1.1) + seed * 43.0);
+	float scatter = 0.58 + 0.42 * smoothstep(-0.25, 0.85, dot(view_dir, normalize(sun_from)));
+	float twinkle = 0.52 + 0.48 * sin(TIME * (1.5 + speed * 1.1) + seed * 43.0);
 	mote_alpha = fade * dist_fade * scatter * twinkle;
 
 	// 构造始终朝向相机的 Billboard 局部顶点（实例基矩阵为单位阵，局部偏移即世界偏移）
@@ -50,10 +51,13 @@ void fragment() {
 	vec2 centered = UV * 2.0 - 1.0;
 	float r2 = dot(centered, centered);
 	if (r2 >= 1.0) discard;
-	float soft_disc = exp(-r2 * 5.8) * (1.0 - r2);
-	float alpha = soft_disc * mote_alpha * brightness;
-	if (alpha < 0.004) discard;
-	vec3 col = dust_color;
+	// 双层光晕：精致亮金核心 + 浓郁琥珀外晕，清晰梦幻且不发白
+	float core = exp(-r2 * 7.2);
+	float halo = exp(-r2 * 2.35) * (1.0 - r2);
+	float shape = core * 0.85 + halo * 0.72;
+	float alpha = min(1.0, shape * mote_alpha * brightness);
+	if (alpha < 0.005) discard;
+	vec3 col = mix(dust_halo_color, dust_core_color, clamp(core * 1.10, 0.0, 1.0));
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	col = linear_to_display(col);
 #endif
