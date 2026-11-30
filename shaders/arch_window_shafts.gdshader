@@ -59,8 +59,9 @@ void fragment() {
 	float alignment = dot(ray, sun_from);
 	float forward_scatter = smoothstep(-0.35, 0.92, alignment);
 	float end_on_fade = 1.0 - 0.58 * smoothstep(0.88, 0.995, alignment);
-	float opacity = min(0.43, 1.0 - exp(-scattering * mix(0.32, 0.64, forward_scatter))) * end_on_fade;
+	float breath = 0.94 + 0.06 * sin(TIME * 0.45 + box_world_position.x * 0.18);
+	float opacity = min(0.50, 1.0 - exp(-scattering * mix(0.38, 0.74, forward_scatter))) * end_on_fade * breath;
 	if (opacity < 0.003) discard;
-	ALBEDO = vec3(1.0, 0.80, 0.52);
+	ALBEDO = vec3(1.0, 0.78, 0.46);
 	ALPHA = opacity;
 }

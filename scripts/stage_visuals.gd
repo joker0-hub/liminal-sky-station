@@ -98,19 +98,19 @@ static func build_environment(target: Node3D) -> Environment:
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.455, 0.583, 0.835).linear_to_srgb()
-	environment.ambient_light_energy = 0.49 if forward else 0.64
+	environment.ambient_light_energy = 0.49 if forward else 0.58
 	environment.ambient_light_sky_contribution = 0.0
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	environment.tonemap_exposure = pow(2.0, -0.52)
-	environment.tonemap_agx_contrast = 1.13
+	environment.tonemap_exposure = pow(2.0, -0.50)
+	environment.tonemap_agx_contrast = 1.15
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.045
-	environment.adjustment_saturation = 1.105
+	environment.adjustment_contrast = 1.065
+	environment.adjustment_saturation = 1.135
 	environment.glow_enabled = true
-	environment.glow_bloom = 0.0
-	environment.glow_intensity = 0.19
-	environment.glow_strength = 0.50
-	environment.glow_hdr_threshold = 1.52
+	environment.glow_bloom = 0.0 if forward else 0.06
+	environment.glow_intensity = 0.19 if forward else 0.34
+	environment.glow_strength = 0.50 if forward else 0.66
+	environment.glow_hdr_threshold = 1.52 if forward else 1.15
 	if forward:
 		environment.ssr_enabled = true
 		environment.ssr_max_steps = 76
@@ -210,8 +210,8 @@ static func build_lights(target: Node3D, train: Node3D, authored: Array) -> void
 	target.add_child(fixtures)
 	var web := OS.has_feature("web")
 	var ceiling_lights := PackedVector3Array()
-	_add_station_fill(fixtures, "LavenderSkyFill", SKY_FILL_FROM, Color("#b5b5f2"), 0.44 if web else 0.36)
-	_add_station_fill(fixtures, "PeachCloudBounce", CLOUD_BOUNCE_FROM, Color("#ffd1b8"), 0.79)
+	_add_station_fill(fixtures, "LavenderSkyFill", SKY_FILL_FROM, Color("#b5b5f2"), 0.42 if web else 0.36)
+	_add_station_fill(fixtures, "PeachCloudBounce", CLOUD_BOUNCE_FROM, Color("#ffcca8"), 0.86 if web else 0.79)
 	for data in authored:
 		var source_name: String = data["name"]
 		if source_name.begins_with("柱灯发光") or source_name.begins_with("车厢暖灯"):

@@ -16,19 +16,19 @@ static func install(target: Node3D) -> void:
 	_add_sky_birds(life_root)
 
 
-## 在主拱窗斜射光束与近月台空气域内布置金色浮尘。
+## 在主拱窗斜射光束区域内布置细腻克制的琥珀金浮尘（避开高处拱顶深蓝玻璃）。
 static func _add_sunbeam_dust(parent: Node3D) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4802026
 
-	var count := 165
+	var count := 115
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
 	var mat := ShaderMaterial.new()
 	mat.shader = DUST_SHADER
 	mat.render_priority = -8
 	mat.set_shader_parameter("sun_from", SUN_FROM.normalized())
-	mat.set_shader_parameter("brightness", 1.15 if OS.has_feature("web") else 0.92)
+	mat.set_shader_parameter("brightness", 0.86 if OS.has_feature("web") else 0.72)
 	quad.material = mat
 
 	var mm := MultiMesh.new()
@@ -39,27 +39,27 @@ static func _add_sunbeam_dust(parent: Node3D) -> void:
 
 	for i in count:
 		var pos: Vector3
-		if i < 125:
-			# 主拱窗斜光束核心区域（覆盖相机前中景与高窗斜光交汇处）
+		if i < 90:
+			# 精准集中在右侧拱窗斜射进来的低中空光柱内，不漂浮到上方拱顶玻璃
 			var along := rng.randf()
-			var bx := rng.randf_range(16.0, 32.5)
-			var by := lerpf(16.6, 10.95, along) + rng.randf_range(-0.85, 0.85)
-			var bz := lerpf(-3.75, 2.25, along) + rng.randf_range(-0.65, 0.65)
-			pos = Vector3(bx, clampf(by, 10.85, 17.4), clampf(bz, -3.9, 2.6))
+			var bx := rng.randf_range(15.5, 30.8)
+			var by := lerpf(14.8, 10.95, along) + rng.randf_range(-0.55, 0.55)
+			var bz := lerpf(-3.65, 1.35, along) + rng.randf_range(-0.45, 0.45)
+			pos = Vector3(bx, clampf(by, 10.85, 15.2), clampf(bz, -3.85, 1.6))
 		else:
-			# 其余月台走廊稀疏光尘，步行探索时同样能感受空气流动
+			# 月台远端走廊稀疏微尘
 			pos = Vector3(
-				rng.randf_range(2.0, 36.0),
-				rng.randf_range(11.0, 15.8),
-				rng.randf_range(-3.6, 2.2)
+				rng.randf_range(4.0, 26.0),
+				rng.randf_range(11.0, 14.2),
+				rng.randf_range(-3.4, 1.2)
 			)
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
 		# custom: x=相位种子, y=速度倍率, z=微粒尺寸, w=摇曳半径
 		mm.set_instance_custom_data(i, Color(
 			rng.randf(),
-			rng.randf_range(0.65, 1.35),
-			rng.randf_range(0.042, 0.088),
-			rng.randf_range(0.14, 0.34)
+			rng.randf_range(0.60, 1.25),
+			rng.randf_range(0.016, 0.036),
+			rng.randf_range(0.10, 0.24)
 		))
 
 	var node := MultiMeshInstance3D.new()

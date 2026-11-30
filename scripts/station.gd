@@ -8,7 +8,7 @@ const FloorReflection := preload("res://scripts/floor_reflection.gd")
 const BoardingMotion := preload("res://scripts/boarding_motion.gd")
 const WebRenderBudget := preload("res://scripts/web_render_budget.gd")
 const AmbientLife := preload("res://scripts/ambient_life.gd")
-const KEYS := ["platform", "overlook"]
+const KEYS := ["platform", "overlook", "viaduct", "carriage"]
 const CAPTURE_KEYS := ["platform", "overlook", "viaduct", "carriage"]
 # Track-side overview matched to the station clock and bridge lamps in the reference.
 const CLOUD_VIEW_POSITION := Vector3(60.599, 32.342, 51.155)
@@ -44,6 +44,12 @@ var notice_sequence := 0
 var station_clock: StationClock
 var web_budget: WebRenderBudget
 var web_enter_callback: JavaScriptObject
+var opening_base_position := Vector3.ZERO
+var opening_base_rotation := Quaternion.IDENTITY
+var opening_elapsed := 0.0
+var camera_tween: Tween
+var ambience_muted := false
+var last_hud_minute := -1
 
 
 func _ready() -> void:
@@ -95,6 +101,10 @@ func _ready() -> void:
 	hud.enter_requested.connect(enter_station)
 	hud.shot_requested.connect(select_view)
 	hud.walk_requested.connect(begin_walk)
+	hud.door_requested.connect(request_door)
+	hud.train_requested.connect(run_train_cycle)
+	hud.mute_requested.connect(toggle_mute)
+	_sync_hud_clock()
 
 	print("Loaded v048 station, railcars and distant scenery. Boarding animations ready: ", boarding_available)
 	var args := OS.get_cmdline_user_args()
@@ -105,6 +115,8 @@ func _ready() -> void:
 		enter_station()
 	else:
 		_pose_camera("viaduct")
+		opening_base_position = framing.position
+		opening_base_rotation = framing.quaternion
 		if OS.has_feature("web"):
 			await RenderingServer.frame_post_draw
 			web_enter_callback = JavaScriptBridge.create_callback(_enter_from_browser)
@@ -121,7 +133,8 @@ func enter_station() -> void:
 		return
 	opening_active = false
 	hud.show_opening(false)
-	select_view(0)
+	hud.play_fade_in(0.85)
+	select_view(0, true)
 	if OS.has_feature("web"):
 		_add_ambience()
 	_start_first_arrival()
@@ -151,51 +164,119 @@ func _add_ambience() -> void:
 	var stream := preload("res://assets/reference/station-wind.mp3").duplicate() as AudioStreamMP3
 	stream.loop = true
 	ambience.stream = stream
-	ambience.volume_db = -21
+	ambience.volume_db = -80.0 if ambience_muted else -21.0
 	add_child(ambience)
 	ambience.play()
 
 
-func select_view(index: int) -> void:
+## 切换环境风声静音状态并同步 HUD 显示。
+func toggle_mute() -> void:
+	ambience_muted = not ambience_muted
+	if is_instance_valid(ambience):
+		ambience.volume_db = -80.0 if ambience_muted else -21.0
+	if hud:
+		hud.set_muted(ambience_muted)
+	_notice("环境风声已静音" if ambience_muted else "已开启高空风声")
+
+
+func _sync_hud_clock() -> void:
+	var local := Time.get_time_dict_from_system()
+	var minute_key := int(local.hour) * 60 + int(local.minute)
+	if minute_key == last_hud_minute:
+		return
+	last_hud_minute = minute_key
+	if hud:
+		hud.update_clock_text("%02d:%02d" % [int(local.hour), int(local.minute)])
+
+
+func select_view(index: int, instant := false) -> void:
 	if index < 0 or index >= KEYS.size():
 		return
+	var previous_view := active_view
+	var was_walking: bool = walker.walking
 	active_view = index
 	walker.walking = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_pose_camera(KEYS[index])
+	if instant or was_walking or previous_view == index:
+		_pose_camera(KEYS[index])
+	else:
+		_glide_to_camera(KEYS[index])
 	if index == 1:
 		framing.far = 1800.0
 	_update_hud()
 
 
-func _pose_camera(key: String) -> void:
+func _camera_target(key: String) -> Dictionary:
 	var pose: Dictionary = metadata["cameras"][key]
-	framing.position = Visuals.vector(pose["position"])
-	framing.quaternion = Visuals.rotation_of(pose["rotation"])
-	framing.fov = float(pose["fov"])
-	framing.near = float(pose["near"])
-	framing.far = float(pose["far"])
+	var target_pos := Visuals.vector(pose["position"])
+	var target_rot := Visuals.rotation_of(pose["rotation"])
+	var target_fov := float(pose["fov"])
+	var target_near := float(pose["near"])
+	var target_far := float(pose["far"])
 	if key == "overlook" and OS.has_feature("web"):
-		framing.position = CLOUD_VIEW_POSITION
-		framing.rotation = CLOUD_VIEW_ROTATION
+		target_pos = CLOUD_VIEW_POSITION
+		target_rot = Quaternion.from_euler(CLOUD_VIEW_ROTATION)
+	elif key == "carriage":
+		# 车厢机位自动跟随当前列车位置，即使进站途中也能在车内随行观景
+		target_pos.x += train.position.x
+	return {
+		"position": target_pos,
+		"rotation": target_rot,
+		"fov": target_fov,
+		"near": target_near,
+		"far": target_far,
+	}
+
+
+func _pose_camera(key: String) -> void:
+	if camera_tween and camera_tween.is_valid():
+		camera_tween.kill()
+	var target := _camera_target(key)
+	framing.position = target["position"]
+	framing.quaternion = target["rotation"]
+	framing.fov = target["fov"]
+	framing.near = target["near"]
+	framing.far = target["far"]
 	framing.make_current()
 
 
+func _glide_to_camera(key: String) -> void:
+	if camera_tween and camera_tween.is_valid():
+		camera_tween.kill()
+	var target := _camera_target(key)
+	framing.near = target["near"]
+	framing.far = maxf(framing.far, target["far"])
+	framing.make_current()
+	camera_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	camera_tween.tween_property(framing, "position", target["position"], 0.78)
+	camera_tween.tween_property(framing, "quaternion", target["rotation"], 0.78)
+	camera_tween.tween_property(framing, "fov", target["fov"], 0.78)
+	camera_tween.chain().tween_callback(func(): framing.far = target["far"])
+
+
 func begin_walk() -> void:
-	if opening_active or active_view != 0:
+	if opening_active or (active_view != 0 and active_view != 3):
+		return
+	if active_view == 3 and train_in_motion:
+		_notice("列车停稳后可在车厢内步行探索")
 		return
 	if not walker.walking:
-		_spawn_walker()
+		_spawn_walker(active_view == 3)
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		walker.begin_mouse_capture()
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_update_hud()
 
 
-func _spawn_walker() -> void:
-	var pose: Dictionary = metadata["cameras"]["platform"]
+func _spawn_walker(inside_carriage := false) -> void:
+	var key := "carriage" if inside_carriage else "platform"
+	var pose: Dictionary = metadata["cameras"][key]
 	var place := Visuals.vector(pose["position"])
-	place.y = Collision.PLATFORM_TOP + 0.040
+	if inside_carriage:
+		place.x += train.position.x
+		place.y = Collision.TRAIN_FLOOR + 0.040
+	else:
+		place.y = Collision.PLATFORM_TOP + 0.040
 	walker.enter(place, Visuals.rotation_of(pose["rotation"]) * Vector3.FORWARD)
 
 
@@ -221,6 +302,8 @@ func _set_doors(open: bool) -> void:
 	if open == doors_open:
 		return
 	doors_open = open
+	if hud:
+		hud.set_doors_open(doors_open)
 	if not open:
 		_set_boarding(false)
 	boarding.play(BoardingMotion.DEPLOY if open else BoardingMotion.RETRACT)
@@ -287,8 +370,26 @@ func _arrive_from_west() -> void:
 func _process(delta: float) -> void:
 	if web_budget:
 		web_budget.tick()
-	if station_clock and station_clock.update_from_system() and reflection:
-		reflection.needs_refresh = true
+	if station_clock and station_clock.update_from_system():
+		_sync_hud_clock()
+		if reflection:
+			reflection.needs_refresh = true
+	if opening_active and opening_base_position != Vector3.ZERO:
+		# 开场待机时采用极舒缓的电影航拍呼吸漂移，避免静态画面生硬
+		opening_elapsed += delta
+		var drift := Vector3(
+			sin(opening_elapsed * 0.19) * 1.25,
+			sin(opening_elapsed * 0.25 + 0.9) * 0.42,
+			cos(opening_elapsed * 0.16) * 0.72
+		)
+		var yaw_nudge := Quaternion(Vector3.UP, sin(opening_elapsed * 0.14) * 0.014)
+		var pitch_nudge := Quaternion(Vector3.RIGHT, cos(opening_elapsed * 0.21) * 0.006)
+		framing.position = opening_base_position + drift
+		framing.quaternion = (yaw_nudge * opening_base_rotation * pitch_nudge).normalized()
+	elif active_view == 3 and not walker.walking and (not camera_tween or not camera_tween.is_valid()):
+		# 停留在车厢机位时，实时跟随列车驶入或驶离月台
+		var base_carriage := Visuals.vector(metadata["cameras"]["carriage"]["position"])
+		framing.position = Vector3(base_carriage.x + train.position.x, base_carriage.y, base_carriage.z)
 	if not opening_active and active_view == 1 and get_window().has_focus():
 		var planar := Input.get_vector("walk_left", "walk_right", "walk_forward", "walk_back")
 		var vertical := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
@@ -327,7 +428,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		walker.look_around(event.screen_relative)
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if active_view == 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		if (active_view == 0 or active_view == 3) and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			begin_walk()
 		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
@@ -335,16 +436,19 @@ func _unhandled_input(event: InputEvent) -> void:
 	match event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode:
 		KEY_1, KEY_F1: select_view(0)
 		KEY_2, KEY_F2: select_view(1)
+		KEY_3, KEY_F3: select_view(2)
+		KEY_4, KEY_F4: select_view(3)
 		KEY_TAB, KEY_W, KEY_A, KEY_S, KEY_D:
-			if active_view == 0 and (not walker.walking or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED):
+			if (active_view == 0 or active_view == 3) and (not walker.walking or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED):
 				begin_walk()
 		KEY_HOME:
 			if active_view == 1:
-				select_view(1)
+				select_view(1, true)
 		KEY_E:
-			if active_view == 0:
+			if active_view != 1:
 				request_door()
 		KEY_T: run_train_cycle()
+		KEY_M: toggle_mute()
 		KEY_H: hud.toggle_interface()
 		KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -394,7 +498,7 @@ func _capture_views(directory: String) -> void:
 		print("Captured live v048 view ", key, " at ", image.get_size())
 	hud.show()
 	hud.show_opening(false)
-	select_view(0)
+	select_view(0, true)
 	for frame in 4:
 		await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(directory.path_join("godot-preview.png"))
