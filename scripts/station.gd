@@ -7,6 +7,7 @@ const StationClock := preload("res://scripts/station_clock.gd")
 const FloorReflection := preload("res://scripts/floor_reflection.gd")
 const BoardingMotion := preload("res://scripts/boarding_motion.gd")
 const WebRenderBudget := preload("res://scripts/web_render_budget.gd")
+const AmbientLife := preload("res://scripts/ambient_life.gd")
 const KEYS := ["platform", "overlook"]
 const CAPTURE_KEYS := ["platform", "overlook", "viaduct", "carriage"]
 # Track-side overview matched to the station clock and bridge lamps in the reference.
@@ -74,6 +75,7 @@ func _ready() -> void:
 				stone.set_shader_parameter("raking_lamp_color", color)
 			break
 	native_cloud = Visuals.add_cloud_volume(self)
+	AmbientLife.install(self)
 	if OS.has_feature("web"):
 		web_budget = WebRenderBudget.new()
 		web_budget.configure(get_viewport(), native_cloud)

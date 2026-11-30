@@ -69,11 +69,15 @@ void fragment() {
 	glow += raking_lamp_color * vec3(1.0, 0.71, 0.41) * lobe * mix(0.13, 0.72, wet);
 	if (reflect_deck) {
 		float fresnel = mix(0.019 + 0.10 * grazing, 0.074 + 0.54 * grazing, wet);
-		vec3 ripple_coords = position * vec3(10.0, 4.0, 19.0);
-		vec2 ripples = vec2(filtered_finish_noise(ripple_coords),
-			filtered_finish_noise(ripple_coords + vec3(5.3, 2.1, 9.0))) - 0.5;
+		// 微风拂过薄水膜产生的双层缓动涟漪（仅湿润区域可见）
+		vec3 ripple_a = position * vec3(9.5, 4.0, 18.0) + vec3(TIME * 0.34, 0.0, TIME * 0.21);
+		vec3 ripple_b = position * vec3(14.0, 4.0, 11.0) + vec3(-TIME * 0.22, 0.0, TIME * 0.29);
+		vec2 ripples = vec2(
+			filtered_finish_noise(ripple_a) * 0.65 + filtered_finish_noise(ripple_b) * 0.35,
+			filtered_finish_noise(ripple_a + vec3(5.3, 2.1, 9.0)) * 0.65 + filtered_finish_noise(ripple_b + vec3(3.7, 1.4, 6.2)) * 0.35
+		) - 0.5;
 		vec3 reflected = display_to_linear(deck_reflection(SCREEN_UV,
-			ripples * vec2(0.006, 0.011) * wet, 0.22 + coat_roughness * 4.4));
+			ripples * vec2(0.0075, 0.013) * wet, 0.22 + coat_roughness * 4.4));
 		// Bring out warm highlights in the reflected window light.
 		float window_light = smoothstep(0.12, 0.61, reflected.r);
 		reflected *= mix(vec3(1.0), vec3(1.55, 1.17, 0.81), window_light);
@@ -99,7 +103,10 @@ void fragment() {
 	if (reflect_deck) {
 		float wet = smoothstep(0.0, 0.72, surface.g);
 		float fresnel = mix(0.014 + 0.087 * grazing, 0.042 + 0.32 * grazing, wet);
-		glow += deck_reflection(SCREEN_UV, vec2(0.0), 0.28 + surface.b * 3.1) * fresnel;
+		vec3 ripple_coords = position * vec3(9.5, 4.0, 18.0) + vec3(TIME * 0.32, 0.0, TIME * 0.19);
+		vec2 ripples = (vec2(filtered_finish_noise(ripple_coords),
+			filtered_finish_noise(ripple_coords + vec3(5.3, 2.1, 9.0))) - 0.5) * vec2(0.0045, 0.008) * wet;
+		glow += deck_reflection(SCREEN_UV, ripples, 0.28 + surface.b * 3.1) * fresnel;
 	}
 #endif
 	EMISSION = glow;

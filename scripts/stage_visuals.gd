@@ -16,6 +16,7 @@ const STATION_GOLD := preload("res://shaders/v048_station_gold.gdshader")
 const STATION_GOLD_MAP := preload("res://assets/textures/station-satin-gold.png")
 const STATION_HALL_RADIANCE := preload("res://assets/textures/station-hall-radiance.webp")
 const PLATFORM_PROPS := preload("res://shaders/v048_platform_props.gdshader")
+const WIND_PROP := preload("res://shaders/v048_wind_prop.gdshader")
 const TRAIN_PAINT := preload("res://shaders/v048_train_paint.gdshader")
 const CABIN_FLOOR := preload("res://shaders/v048_cabin_floor.gdshader")
 const STONE := preload("res://shaders/v048_stone.gdshader")
@@ -416,6 +417,10 @@ static func _add_platform_flowers(station: Node3D) -> void:
 		var flowers := MeshInstance3D.new()
 		flowers.name = "月台花盆"
 		flowers.mesh = source.mesh
+		for surface_index in source.get_surface_override_material_count():
+			var override_mat := source.get_surface_override_material(surface_index)
+			if override_mat != null:
+				flowers.set_surface_override_material(surface_index, override_mat)
 		flowers.layers = source.layers
 		flowers.position = Vector3(placement.x, floor_height, placement.y)
 		flowers.scale = source.scale * placement.z
@@ -547,6 +552,8 @@ static func _surface_material(material: Material, layer_mask: int, open_glass_sh
 		if layer_mask == 1:
 			if source_name in ["长条椅｜GLB 材质", "行李箱｜GLB 材质"]:
 				return _platform_prop_finish(material)
+			if source_name in ["月台燕尾旗｜靛蓝亚麻与暖金织纹", "花盆｜GLB 材质"]:
+				return _wind_prop_finish(material)
 			if OS.has_feature("web") and source_name.begins_with("精修｜盲道 ｜砂面"):
 				var tactile := material.duplicate() as BaseMaterial3D
 				tactile.albedo_color = Color(1.0, 0.98, 0.84)
@@ -608,6 +615,21 @@ static func _platform_prop_finish(source: BaseMaterial3D) -> ShaderMaterial:
 	finish.set_shader_parameter("grain_height", (0.003 if bench else 0.0019) * 0.30)
 	finish.set_shader_parameter("metalness", source.metallic)
 	finish.set_shader_parameter("coat_weight", 0.17 if bench else 0.14)
+	return finish
+
+
+## 为悬挂燕尾旗与绣球花盆装配轻风顶点动画材质，保留原漫反射贴图与粗糙度质感。
+static func _wind_prop_finish(source: BaseMaterial3D) -> ShaderMaterial:
+	var is_banner := source.resource_name == "月台燕尾旗｜靛蓝亚麻与暖金织纹"
+	var finish := ShaderMaterial.new()
+	finish.shader = WIND_PROP
+	finish.resource_name = source.resource_name
+	if source.albedo_texture != null:
+		finish.set_shader_parameter("original_albedo", source.albedo_texture)
+	finish.set_shader_parameter("roughness_base", 0.52 if is_banner else source.roughness)
+	finish.set_shader_parameter("metalness", source.metallic)
+	finish.set_shader_parameter("wind_mode", 1 if is_banner else 2)
+	finish.set_shader_parameter("wind_strength", 1.0)
 	return finish
 
 

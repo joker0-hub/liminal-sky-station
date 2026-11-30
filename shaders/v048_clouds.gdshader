@@ -40,9 +40,17 @@ void fragment() {
 	float transmission = 1.0;
 	float illumination = 0.0;
 	float elevation = 0.0;
+	float drift_phase = TIME * 0.14;
+	float gust_phase = TIME * 0.085;
 	for (int step_index = 0; step_index < march_steps; step_index++) {
 		if (distance_along_ray > end || transmission < 0.009) break;
-		vec2 data = textureLod(cloud_field, uvw, 0.0).rg;
+		// 在保持桥墩云谷构图的同时，对桥下体积云施加低频缓慢翻涌与漂移
+		float edge_fade = smoothstep(0.0, 0.10, min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z)));
+		vec3 sample_uvw = uvw;
+		sample_uvw.x += (sin(uvw.z * 7.5 + drift_phase) * 0.011 + sin(uvw.y * 5.2 - gust_phase) * 0.006) * edge_fade;
+		sample_uvw.z += cos(uvw.x * 6.8 - drift_phase * 0.85) * 0.009 * edge_fade;
+		sample_uvw.y += sin(uvw.x * 5.0 + uvw.z * 4.0 + gust_phase) * 0.007 * edge_fade;
+		vec2 data = textureLod(cloud_field, sample_uvw, 0.0).rg;
 		if (data.r > 0.0) {
 			float contribution = transmission * (1.0 - exp(-data.r * absorption));
 			illumination += contribution * data.g;
