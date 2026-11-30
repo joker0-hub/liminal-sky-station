@@ -21,6 +21,7 @@ const TRAIN_PAINT := preload("res://shaders/v048_train_paint.gdshader")
 const CABIN_FLOOR := preload("res://shaders/v048_cabin_floor.gdshader")
 const STONE := preload("res://shaders/v048_stone.gdshader")
 const BALLAST := preload("res://shaders/v048_ballast.gdshader")
+const PLATFORM_CURB := preload("res://shaders/v048_platform_curb.gdshader")
 const TrackBallast := preload("res://scripts/track_ballast.gd")
 const WallLanterns := preload("res://scripts/wall_lanterns.gd")
 const PlatformRailing := preload("res://scripts/platform_railing.gd")
@@ -544,6 +545,13 @@ static func _surface_material(material: Material, layer_mask: int, open_glass_sh
 		stone.set_shader_parameter("stone_surface", STONE_SURFACE)
 		stone.set_shader_parameter("stone_light", STONE_LIGHT)
 		return stone
+	if source_name.begins_with("站台缘石｜") or source_name.begins_with("精修｜临轨压边"):
+		var curb := ShaderMaterial.new()
+		curb.shader = PLATFORM_CURB
+		curb.resource_name = source_name
+		curb.set_shader_parameter("is_trim", source_name.begins_with("精修｜临轨压边"))
+		curb.set_shader_parameter("sun_from", SUN_FROM.normalized())
+		return curb
 	if layer_mask == 2:
 		var train_paint := _railcar_paint(source_name)
 		if train_paint != null:
