@@ -7,6 +7,8 @@ render_mode cull_disabled;
 // 呈现清晰的切石拼缝、微亮倒角边缘、逐块天然石材色差、矿物颗粒与轻微润泽高光。
 uniform bool is_trim = false;
 uniform vec3 sun_from = vec3(-0.69, 0.45, -0.56);
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 
 varying vec3 world_position;
 
@@ -108,9 +110,12 @@ void fragment() {
 	SPECULAR = mix(0.32, 0.48, damp + bevel_mask * 0.35);
 	CLEARCOAT = 0.28 * damp * top_mask;
 	CLEARCOAT_ROUGHNESS = mix(0.28, 0.16, damp);
-	// 极克制的暮光掠射暖金微光，让石板倒角与微润处融入黄昏月台光影
-	EMISSION = vec3(0.95, 0.68, 0.40) * sun_lobe * (0.08 + 0.22 * damp + 0.12 * bevel_mask) * top_mask
-		+ vec3(0.16, 0.24, 0.38) * grazing * (0.04 + 0.08 * damp) * top_mask;
+	// 极克制的掠射暖金微光，随时刻调整（星夜下关闭白昼阳光斜光，保留清冷月光边缘）
+	vec3 lobe_tint = mix(vec3(0.95, 0.68, 0.40), vec3(1.22, 0.60, 0.28), dusk_blend);
+	vec3 grazing_tint = mix(vec3(0.16, 0.24, 0.38), vec3(0.28, 0.18, 0.26), dusk_blend);
+	grazing_tint = mix(grazing_tint, vec3(0.06, 0.12, 0.24), night_blend);
+	EMISSION = lobe_tint * sun_lobe * (0.08 + 0.22 * damp + 0.12 * bevel_mask) * top_mask * (1.0 - night_blend)
+		+ grazing_tint * grazing * (0.04 + 0.08 * damp) * top_mask;
 
 	// 综合石缝凹槽 + 天然岩石颗粒微凹凸法线
 	float relief_h = (grain * 0.55 + patina * 0.45) * 0.0014 - joint_mask * 0.0085 + bevel_mask * 0.0016;

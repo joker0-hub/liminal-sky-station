@@ -213,15 +213,32 @@ static func build_lights(target: Node3D, train: Node3D, authored: Array) -> void
 	fixtures.name = "V048_Light_Rig"
 	target.add_child(fixtures)
 	var web := OS.has_feature("web")
+	var compatibility := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	var ceiling_lights := PackedVector3Array()
 	_add_station_fill(fixtures, "LavenderSkyFill", SKY_FILL_FROM, Color("#b5b5f2"), 0.42 if web else 0.36)
 	_add_station_fill(fixtures, "PeachCloudBounce", CLOUD_BOUNCE_FROM, Color("#ffcca8"), 0.86 if web else 0.79)
+	# Compatibility / WebGL 2 单网格最多支持 8 盏动态点光：精简冗余大范围柔补点光与露天重复路灯，
+	# 严格保证大厅网格仅受 4 盏壁灯 + 3 盏穹顶光（7 ≤ 8），车厢仅受 6 盏顶棚灯 + 1 盏司机室灯（7 ≤ 8），彻底杜绝壁灯闪烁熄灭。
+	var compat_street_keep := {
+		"路灯发光｜路灯_02": true,
+		"路灯发光｜路灯_05": true,
+		"路灯发光｜路灯_06": true,
+		"路灯发光｜路灯_07": true,
+	}
 	for data in authored:
 		var source_name: String = data["name"]
 		if source_name.begins_with("柱灯发光") or source_name.begins_with("车厢暖灯"):
 			# The rebuilt lanterns now own their light sources.
 			continue
-		var light := _create_light(data, web)
+		if compatibility:
+			if source_name.begins_with("云面返光") or source_name.begins_with("站房和列车补光") \
+					or source_name.begins_with("桥拱补光") or source_name.begins_with("过窗斜光") \
+					or source_name.begins_with("月台斜光") or source_name.begins_with("站房穹顶暖反射") \
+					or source_name.begins_with("大钟柔光"):
+				continue
+			if source_name.begins_with("路灯发光") and not compat_street_keep.has(source_name):
+				continue
+		var light := _create_light(data, web or compatibility)
 		if light == null:
 			continue
 		light.light_volumetric_fog_energy = 0.0
@@ -239,20 +256,28 @@ static func build_lights(target: Node3D, train: Node3D, authored: Array) -> void
 			light.light_color = Color("#ffc085") if web else Color("#ffd09a")
 			light.light_volumetric_fog_energy = 1.25
 		light.light_cull_mask = 19
+		if compatibility and source_name.begins_with("路灯发光"):
+			# 露天路灯仅照亮露天构件专属图层（64），绝不挤占主大厅与石板（1 | 16）的 7 灯预算
+			light.light_cull_mask = 64
+			if light is OmniLight3D:
+				(light as OmniLight3D).omni_range = 16.0
+				(light as OmniLight3D).omni_attenuation = 1.35
+				light.light_energy *= 1.85
 		# The roof and walls shelter the cabin from the outdoor light.
 		light.shadow_caster_mask = 3 if web else 19
 		var ceiling := source_name.begins_with("车内顶棚")
 		var aboard := ceiling or source_name.begins_with("司机室")
 		if source_name.begins_with("南侧原照明") or source_name.begins_with("机车正面") or aboard:
 			light.light_cull_mask = 2
-		if web and ceiling and light is OmniLight3D:
+		if (web or compatibility) and ceiling and light is OmniLight3D:
 			ceiling_lights.append(light.position)
 			# Lower the fill away from the vault so its light spreads across the cabin.
 			light.position.y -= 0.31
 			light.light_color = Color("#ffd6ae")
-			light.light_energy = 1.62
-			light.omni_range = 4.9
-			light.omni_attenuation = 1.30
+			# 融合原 24 盏车厢壁灯的暖光照明，整列车严格保持 7 盏点光恒定常亮
+			light.light_energy = 2.45
+			light.omni_range = 6.2
+			light.omni_attenuation = 1.25
 		var container := train if aboard else fixtures
 		container.add_child(light)
 	if web:
@@ -351,7 +376,8 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 		var track_section := layer_mask == 1 and mesh.name == &"StationSection2"
 		mesh.layers = layer_mask
 		if layer_mask == 1:
-			var top := (mesh.global_transform * mesh.get_aabb()).end.y
+			var world_bounds := mesh.global_transform * mesh.get_aabb()
+			var top := world_bounds.end.y
 			var paving := String(mesh.name).begins_with("01_站台错缝石铺面")
 			if top <= 10.57 or paving:
 				mesh.layers = 16
@@ -362,6 +388,10 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 			# station from a reflection camera placed below its top surface.
 			elif mesh.name != &"StationSection1":
 				mesh.layers |= FloorReflection.PLATFORM_LAYER
+			# 为露天段构件（严格超出主大厅 [-15.0, 38.2] 且非大厅主体段）加入露天路灯图层 64，与主大厅壁灯图层彻底隔离
+			if compatibility and not (mesh.name in [&"StationSection3", &"StationSection5", &"StationSection6"]) \
+					and (world_bounds.position.x < -15.0 or world_bounds.end.x > 38.2):
+				mesh.layers |= 64
 		for index in mesh.get_surface_override_material_count():
 			var current := mesh.get_active_material(index)
 			if current == null:
@@ -429,6 +459,8 @@ static func _add_platform_flowers(station: Node3D) -> void:
 			if override_mat != null:
 				flowers.set_surface_override_material(surface_index, override_mat)
 		flowers.layers = source.layers
+		if RenderingServer.get_current_rendering_method() == "gl_compatibility" and (placement.x < -14.2 or placement.x > 37.7):
+			flowers.layers |= 64
 		flowers.position = Vector3(placement.x, floor_height, placement.y)
 		flowers.scale = source.scale * placement.z
 		flowers.rotation.y = deg_to_rad(placement.w)
@@ -803,6 +835,8 @@ static func _architecture_finish(source: BaseMaterial3D, platform_railing := fal
 		finish.set_shader_parameter("metalness", 0.48)
 		finish.set_shader_parameter("radiance_strength", 0.49)
 		finish.set_shader_parameter("radiance_steel_mix", 0.20)
+	if material_name == "定稿｜钟盘":
+		finish.set_shader_parameter("clock_face", 1.0)
 	finish.set_shader_parameter("exposed_metal_scale", exposed_metal_scale)
 	finish.set_shader_parameter("edge_finish", edge_finish)
 	if textured:

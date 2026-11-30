@@ -8,6 +8,8 @@ uniform vec3 sun_from = vec3(-0.69, 0.45, -0.56);
 uniform vec3 bird_lit = vec3(1.0, 0.94, 0.86);
 uniform vec3 bird_shadow = vec3(0.42, 0.54, 0.72);
 uniform vec3 sky_haze = vec3(0.58, 0.72, 0.90);
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 
 varying float wing_light;
 varying float distance_haze;
@@ -75,8 +77,15 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 color = mix(bird_shadow, bird_lit, smoothstep(0.2, 0.85, wing_light));
-	color = mix(color, sky_haze, distance_haze * 0.52);
+	if (night_blend > 0.75) discard;
+	vec3 lit_c = mix(bird_lit, vec3(1.12, 0.72, 0.44), dusk_blend);
+	lit_c = mix(lit_c, vec3(0.22, 0.32, 0.52), night_blend);
+	vec3 shd_c = mix(bird_shadow, vec3(0.24, 0.16, 0.32), dusk_blend);
+	shd_c = mix(shd_c, vec3(0.05, 0.09, 0.20), night_blend);
+	vec3 haze_c = mix(sky_haze, vec3(0.55, 0.30, 0.34), dusk_blend);
+	haze_c = mix(haze_c, vec3(0.04, 0.09, 0.22), night_blend);
+	vec3 color = mix(shd_c, lit_c, smoothstep(0.2, 0.85, wing_light));
+	color = mix(color, haze_c, distance_haze * 0.52);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	color = linear_to_display(color);
 #endif

@@ -8,6 +8,8 @@ uniform sampler2D metalwork : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D paint_radiance : filter_linear, repeat_enable;
 uniform int paint_part = 0;
 uniform bool dusk = false;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 uniform bool cabin_finish = false;
 uniform vec3 cabin_cream;
 instance uniform int cabin_end_panels = 0;
@@ -49,6 +51,9 @@ vec3 reflected_sky(vec3 reflected) {
 	if (dusk) {
 		sky *= vec3(0.99, 0.86, 0.73);
 	}
+	vec3 time_tint = mix(vec3(1.0), vec3(1.15, 0.72, 0.56), dusk_blend);
+	time_tint = mix(time_tint, vec3(0.15, 0.26, 0.50), night_blend);
+	sky *= time_tint;
 	return sky;
 }
 

@@ -27,6 +27,9 @@ uniform bool use_arch_radiance = false;
 uniform sampler2D arch_radiance : filter_linear_mipmap, repeat_enable;
 uniform float radiance_strength = 0.76;
 uniform float radiance_steel_mix = 0.43;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
+uniform float clock_face = 0.0;
 varying vec3 surface_position;
 varying vec3 station_position;
 
@@ -87,6 +90,12 @@ void fragment() {
 		ROUGHNESS *= 1.0 - 0.19 * bevel;
 	}
 	ALBEDO = min(base * tone, vec3(1.0));
+	vec3 extra_emission = vec3(0.0);
+	// 大挂钟表盘在暮光与星夜下点亮温润复古暖黄背光
+	if (clock_face > 0.5 && (dusk_blend > 0.001 || night_blend > 0.001)) {
+		float clock_glow = dusk_blend * 0.32 + night_blend * 1.15;
+		extra_emission += base * vec3(1.18, 0.88, 0.48) * clock_glow;
+	}
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	if (use_arch_radiance) {
 		METALLIC = max(METALLIC, metalness);
@@ -95,10 +104,20 @@ void fragment() {
 		vec3 ray = mat3(INV_VIEW_MATRIX) * reflect(-eye, NORMAL);
 		vec2 uv = vec2(0.5 + atan(ray.x, -ray.z) / TAU, 0.5 - asin(clamp(ray.y, -1.0, 1.0)) / PI);
 		vec3 radiance = min(textureLod(arch_radiance, uv, 1.0 + 5.0 * ROUGHNESS).rgb, vec3(1.4));
+		vec3 env_tint = mix(vec3(1.0), vec3(1.12, 0.70, 0.58), dusk_blend);
+		env_tint = mix(env_tint, vec3(0.14, 0.24, 0.48), night_blend);
+		radiance *= env_tint;
 		vec3 reflection_tint = mix(ALBEDO, vec3(0.23, 0.30, 0.39), radiance_steel_mix);
-		EMISSION = radiance_strength * linear_to_display(radiance * reflection_tint * (0.30 + 0.30 * grazing * grazing));
+		EMISSION = radiance_strength * linear_to_display(radiance * reflection_tint * (0.30 + 0.30 * grazing * grazing))
+			+ linear_to_display(extra_emission);
+	} else if (clock_face > 0.5 && (dusk_blend > 0.001 || night_blend > 0.001)) {
+		EMISSION = linear_to_display(extra_emission);
 	}
 	ALBEDO = linear_to_display(ALBEDO);
+#else
+	if (clock_face > 0.5 && (dusk_blend > 0.001 || night_blend > 0.001)) {
+		EMISSION = extra_emission;
+	}
 #endif
 	METALLIC *= mix(1.0, exposed_metal_scale, track_face);
 	CLEARCOAT = coat_weight;

@@ -14,7 +14,36 @@ uniform float extinction = 1.31;
 uniform float brightness = 1.0;
 uniform int march_steps = 124;
 uniform bool dusk = false;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 varying vec3 box_world_position;
+
+vec3 dusk_cloud_color(float tone) {
+	const vec3 shade = vec3(0.055, 0.062, 0.205);
+	const vec3 violet = vec3(0.165, 0.105, 0.285);
+	const vec3 rose = vec3(0.520, 0.205, 0.275);
+	const vec3 coral = vec3(0.980, 0.390, 0.195);
+	const vec3 amber = vec3(1.260, 0.680, 0.255);
+	const vec3 gold = vec3(1.380, 0.940, 0.500);
+	vec3 c = mix(shade, violet, smoothstep(0.00, 0.26, tone));
+	c = mix(c, rose, smoothstep(0.20, 0.46, tone));
+	c = mix(c, coral, smoothstep(0.40, 0.66, tone));
+	c = mix(c, amber, smoothstep(0.58, 0.84, tone));
+	return mix(c, gold, smoothstep(0.78, 1.00, tone));
+}
+
+vec3 night_cloud_color(float tone) {
+	// 蓝调星夜月光云海：压深深海靛蓝暗部 -> 薰衣草蓝中调 -> 清冷银蓝亮边，大幅凸显车站暖金对比
+	const vec3 deep_indigo = vec3(0.010, 0.022, 0.068);
+	const vec3 midnight = vec3(0.024, 0.048, 0.118);
+	const vec3 lavender_blue = vec3(0.052, 0.088, 0.182);
+	const vec3 silver_blue = vec3(0.112, 0.175, 0.300);
+	const vec3 moon_rim = vec3(0.195, 0.290, 0.440);
+	vec3 c = mix(deep_indigo, midnight, smoothstep(0.00, 0.28, tone));
+	c = mix(c, lavender_blue, smoothstep(0.24, 0.54, tone));
+	c = mix(c, silver_blue, smoothstep(0.48, 0.80, tone));
+	return mix(c, moon_rim, smoothstep(0.74, 1.00, tone));
+}
 
 void vertex() {
 	box_world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -40,6 +69,7 @@ void fragment() {
 	float transmission = 1.0;
 	float illumination = 0.0;
 	float elevation = 0.0;
+	vec3 weighted_pos = vec3(0.0);
 	// 在循环外计算时间相位，循环内改用零三角函数的轻量折线波，保障 WebGL 2 高帧率
 	float drift_t = TIME * 0.022;
 	float gust_t = TIME * 0.014;
@@ -55,6 +85,7 @@ void fragment() {
 			float contribution = transmission * (1.0 - exp(-data.r * absorption));
 			illumination += contribution * data.g;
 			elevation += contribution * uvw.y;
+			weighted_pos += contribution * (origin + distance_along_ray * ray);
 			transmission -= contribution;
 		}
 		distance_along_ray += stride;
@@ -67,6 +98,22 @@ void fragment() {
 	vec3 color = cloud_color(tone) * (1.10 + 0.32 * tone) * brightness;
 	if (dusk) {
 		color *= mix(vec3(0.99, 0.97, 0.96), vec3(0.98, 0.86, 0.74), smoothstep(0.35, 0.92, tone));
+	}
+	if (dusk_blend > 0.001) {
+		vec3 dusk_col = dusk_cloud_color(tone) * (1.02 + 0.24 * tone) * brightness;
+		color = mix(color, dusk_col, dusk_blend);
+	}
+	if (night_blend > 0.001) {
+		vec3 night_col = night_cloud_color(tone) * (0.95 + 0.30 * tone) * brightness;
+		// 车站穹顶与桥拱暖灯对贴近桥梁下方薄雾云层的柔和琥珀漫反射
+		vec3 cloud_pos = weighted_pos / alpha;
+		float dx = max(abs(cloud_pos.x - 4.0) - 46.0, 0.0);
+		float dz = abs(cloud_pos.z - 0.5);
+		float dy = max(10.5 - cloud_pos.y, 0.0);
+		float bridge_prox = exp(-(dx * dx * 0.0022 + dz * dz * 0.0085 + dy * dy * 0.011));
+		float hall_prox = exp(-((cloud_pos.x - 14.0) * (cloud_pos.x - 14.0) * 0.0018 + dz * dz * 0.012 + dy * dy * 0.014));
+		night_col += vec3(0.62, 0.34, 0.11) * (bridge_prox * 0.38 + hall_prox * 0.52);
+		color = mix(color, night_col, night_blend);
 	}
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	color = linear_to_display(color);

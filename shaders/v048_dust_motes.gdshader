@@ -8,6 +8,8 @@ uniform vec3 sun_from = vec3(-0.69, 0.45, -0.56);
 uniform vec3 dust_core_color = vec3(1.0, 0.90, 0.56);
 uniform vec3 dust_halo_color = vec3(1.0, 0.62, 0.20);
 uniform float brightness = 1.35;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 
 varying float mote_alpha;
 
@@ -55,9 +57,13 @@ void fragment() {
 	float core = exp(-r2 * 7.2);
 	float halo = exp(-r2 * 2.35) * (1.0 - r2);
 	float shape = core * 0.85 + halo * 0.72;
-	float alpha = min(1.0, shape * mote_alpha * brightness);
+	float alpha = min(1.0, shape * mote_alpha * brightness * mix(1.0, 1.15, dusk_blend) * mix(1.0, 0.68, night_blend));
 	if (alpha < 0.005) discard;
-	vec3 col = mix(dust_halo_color, dust_core_color, clamp(core * 1.10, 0.0, 1.0));
+	vec3 core_col = mix(dust_core_color, vec3(1.0, 0.78, 0.42), dusk_blend);
+	core_col = mix(core_col, vec3(1.0, 0.86, 0.54), night_blend);
+	vec3 halo_col = mix(dust_halo_color, vec3(1.0, 0.44, 0.16), dusk_blend);
+	halo_col = mix(halo_col, vec3(1.0, 0.56, 0.18), night_blend);
+	vec3 col = mix(halo_col, core_col, clamp(core * 1.10, 0.0, 1.0));
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	col = linear_to_display(col);
 #endif

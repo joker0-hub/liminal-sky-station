@@ -9,6 +9,8 @@ uniform sampler2D sky_radiance : filter_linear_mipmap, repeat_enable;
 uniform sampler2D hall_radiance : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec3 gold_color;
 uniform float roughness_base = 0.29;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 varying vec3 station_position;
 
 void vertex() {
@@ -51,7 +53,13 @@ void fragment() {
 	vec2 sky_uv = vec2(0.5 + atan(ray.x, -ray.z) / TAU, 0.5 - asin(clamp(ray.y, -1.0, 1.0)) / PI);
 	float lod = 0.56 + 7.1 * ROUGHNESS;
 	vec3 sky = min(textureLod(sky_radiance, sky_uv, lod).rgb, vec3(1.30));
+	vec3 sky_tint = mix(vec3(1.0), vec3(1.18, 0.72, 0.56), dusk_blend);
+	sky_tint = mix(sky_tint, vec3(0.14, 0.26, 0.52), night_blend);
+	sky *= sky_tint;
 	vec3 hall = display_to_linear(textureLod(hall_radiance, sky_uv, lod).rgb) * 1.46;
+	vec3 hall_tint = mix(vec3(1.0), vec3(1.22, 0.82, 0.52), dusk_blend);
+	hall_tint = mix(hall_tint, vec3(1.45, 0.86, 0.38), night_blend);
+	hall *= hall_tint;
 	float shelter = smoothstep(-37.0, -24.0, station_position.x) * (1.0 - smoothstep(37.0, 46.0, station_position.x));
 	shelter *= smoothstep(-5.35, -3.4, station_position.z) * (1.0 - smoothstep(2.35, 4.4, station_position.z));
 	shelter *= smoothstep(10.55, 11.6, station_position.y);

@@ -9,6 +9,8 @@ uniform vec3 volume_max;
 uniform vec3 sun_from;
 uniform float window_z;
 uniform vec4 panes[4];
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 varying vec3 box_world_position;
 
 void vertex() {
@@ -61,7 +63,10 @@ void fragment() {
 	float end_on_fade = 1.0 - 0.58 * smoothstep(0.88, 0.995, alignment);
 	float breath = 0.94 + 0.06 * sin(TIME * 0.45 + box_world_position.x * 0.18);
 	float opacity = min(0.50, 1.0 - exp(-scattering * mix(0.38, 0.74, forward_scatter))) * end_on_fade * breath;
+	opacity *= mix(1.0, 1.24, dusk_blend) * mix(1.0, 0.05, night_blend);
 	if (opacity < 0.003) discard;
-	ALBEDO = vec3(1.0, 0.78, 0.46);
+	vec3 shaft_col = mix(vec3(1.0, 0.78, 0.46), vec3(1.18, 0.56, 0.28), dusk_blend);
+	shaft_col = mix(shaft_col, vec3(0.34, 0.56, 0.92), night_blend);
+	ALBEDO = shaft_col;
 	ALPHA = opacity;
 }

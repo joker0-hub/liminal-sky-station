@@ -9,6 +9,7 @@ const BoardingMotion := preload("res://scripts/boarding_motion.gd")
 const WebRenderBudget := preload("res://scripts/web_render_budget.gd")
 const AmbientLife := preload("res://scripts/ambient_life.gd")
 const Soundscape := preload("res://scripts/station_soundscape.gd")
+const TimeAtmosphere := preload("res://scripts/time_atmosphere.gd")
 const KEYS := ["platform", "overlook", "viaduct", "carriage"]
 const CAPTURE_KEYS := ["platform", "overlook", "viaduct", "carriage"]
 # Track-side overview matched to the station clock and bridge lamps in the reference.
@@ -37,6 +38,7 @@ var last_wheel_x := INF
 var last_train_audio_x := 0.0
 var reflecting := false
 var soundscape: Node
+var atmosphere: Node
 var metadata: Dictionary
 var walkable: Dictionary
 var boarding: BoardingMotion
@@ -97,6 +99,10 @@ func _ready() -> void:
 			break
 	native_cloud = Visuals.add_cloud_volume(self)
 	AmbientLife.install(self)
+	atmosphere = TimeAtmosphere.new()
+	atmosphere.name = "TimeAtmosphere"
+	add_child(atmosphere)
+	atmosphere.configure(self, environment, reflection)
 	if OS.has_feature("web"):
 		web_budget = WebRenderBudget.new()
 		web_budget.configure(get_viewport(), native_cloud)
@@ -124,14 +130,22 @@ func _ready() -> void:
 	hud.mute_requested.connect(toggle_mute)
 	hud.ambience_requested.connect(toggle_ambience)
 	hud.bgm_requested.connect(toggle_bgm)
+	hud.time_mode_requested.connect(set_time_mode)
 	_sync_audio_hud()
 	_sync_hud_clock()
+	hud.set_time_mode(atmosphere.current_mode)
 
 	print("Loaded v048 station, railcars and distant scenery. Boarding animations ready: ", boarding_available)
 	var args := OS.get_cmdline_user_args()
+	var time_arg := args.find("--time-mode")
+	if time_arg >= 0 and time_arg + 1 < args.size():
+		set_time_mode(TimeAtmosphere.parse_mode_name(args[time_arg + 1]), true, true)
 	var capture_arg := args.find("--capture-dir")
 	if capture_arg >= 0 and capture_arg + 1 < args.size():
-		_capture_views(args[capture_arg + 1])
+		if args.has("--verify-lanterns"):
+			_capture_lantern_regression(args[capture_arg + 1])
+		else:
+			_capture_views(args[capture_arg + 1], args.has("--capture-all-times"))
 	elif DisplayServer.get_name() == "headless":
 		enter_station()
 	else:
@@ -305,6 +319,26 @@ func toggle_bgm() -> void:
 	var enabled: bool = soundscape.toggle_bgm()
 	_sync_audio_hud()
 	_notice("已开启梦境 BGM" if enabled else "已关闭梦境 BGM")
+
+
+## 切换天空时刻氛围（0=晴昼, 1=暮光, 2=蓝调星夜）。
+func set_time_mode(mode: int, instant := false, silent := false) -> void:
+	if not is_instance_valid(atmosphere):
+		return
+	var clamped := clampi(mode, TimeAtmosphere.MODE_DAY, TimeAtmosphere.MODE_NIGHT)
+	atmosphere.set_mode(clamped, instant)
+	if hud:
+		hud.set_time_mode(clamped)
+	if not silent:
+		var descriptions := ["已切换至晴昼时刻", "已切换至黄金暮光", "已切换至蓝调星夜"]
+		_notice(descriptions[clamped])
+
+
+## 按顺序循环切换天空时刻（晴昼 → 暮光 → 星夜）。
+func cycle_time_mode() -> void:
+	if not is_instance_valid(atmosphere):
+		return
+	set_time_mode((atmosphere.current_mode + 1) % 3)
 
 
 func _sync_hud_clock() -> void:
@@ -612,6 +646,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if active_view != 1:
 				request_door()
 		KEY_T: run_train_cycle()
+		KEY_N: cycle_time_mode()
+		KEY_F5: set_time_mode(TimeAtmosphere.MODE_DAY)
+		KEY_F6: set_time_mode(TimeAtmosphere.MODE_DUSK)
+		KEY_F7: set_time_mode(TimeAtmosphere.MODE_NIGHT)
 		KEY_M: toggle_mute()
 		KEY_H: hud.toggle_interface()
 		KEY_ESCAPE:
@@ -646,8 +684,68 @@ func _cloud_camera_input(event: InputEvent) -> bool:
 	return false
 
 
-func _capture_views(directory: String) -> void:
+func _capture_lantern_regression(directory: String) -> void:
 	await get_tree().process_frame
+	hud.hide()
+	var omni_l1 := 0
+	var omni_l2 := 0
+	var omni_l16 := 0
+	for n in find_children("*", "OmniLight3D", true, false):
+		var ol := n as OmniLight3D
+		if (ol.light_cull_mask & 1) != 0:
+			omni_l1 += 1
+		if (ol.light_cull_mask & 2) != 0:
+			omni_l2 += 1
+		if (ol.light_cull_mask & 16) != 0:
+			omni_l16 += 1
+	print("OmniLight3D budget -> layer1=", omni_l1, " layer2=", omni_l2, " layer16=", omni_l16)
+	# 模拟用户截图视角：A 稍微退后斜看壁灯_03 与下方绣球花盆，B 走近看同一盏壁灯_03
+	var poses := [
+		["far", Vector3(32.8, 12.15, -0.65), Vector3(27.8, 11.75, -3.55)],
+		["near", Vector3(30.4, 12.15, -1.65), Vector3(28.0, 11.85, -3.55)],
+	]
+	for m: int in [TimeAtmosphere.MODE_DAY, TimeAtmosphere.MODE_DUSK, TimeAtmosphere.MODE_NIGHT]:
+		var prefix: String = TimeAtmosphere.MODE_KEYS[m]
+		set_time_mode(m, true, true)
+		for pose in poses:
+			framing.position = pose[1]
+			framing.look_at(pose[2], Vector3.UP)
+			framing.fov = 52.0
+			framing.make_current()
+			for frame in 10:
+				await RenderingServer.frame_post_draw
+			var img := get_viewport().get_texture().get_image()
+			img.save_png(directory.path_join("%s_lantern_%s.png" % [prefix, pose[0]]))
+			print("Captured lantern check ", prefix, "_", pose[0])
+	get_tree().quit()
+
+
+func _capture_views(directory: String, capture_all_times := false) -> void:
+	await get_tree().process_frame
+	if capture_all_times:
+		hud.hide()
+		var modes := [TimeAtmosphere.MODE_DAY, TimeAtmosphere.MODE_DUSK, TimeAtmosphere.MODE_NIGHT]
+		for m: int in modes:
+			var prefix: String = TimeAtmosphere.MODE_KEYS[m]
+			set_time_mode(m, true, true)
+			for frame in 6:
+				await RenderingServer.frame_post_draw
+			for key in ["platform", "overlook", "viaduct"]:
+				_pose_camera(key)
+				for frame in 12:
+					await RenderingServer.frame_post_draw
+				var image := get_viewport().get_texture().get_image()
+				image.save_png(directory.path_join("%s_%s.png" % [prefix, key]))
+				print("Captured ", prefix, " view ", key, " at ", image.get_size())
+		hud.show()
+		hud.show_opening(false)
+		set_time_mode(TimeAtmosphere.MODE_NIGHT, true, true)
+		select_view(0, true)
+		for frame in 6:
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(directory.path_join("night_platform_hud.png"))
+		get_tree().quit()
+		return
 	_pose_camera("viaduct")
 	for frame in 14:
 		await RenderingServer.frame_post_draw

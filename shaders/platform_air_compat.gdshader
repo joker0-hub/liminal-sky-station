@@ -11,6 +11,8 @@ uniform vec3 volume_max;
 uniform vec3 sun_from;
 uniform int march_steps = 20;
 uniform bool dusk = false;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 varying vec3 box_world_position;
 
 void vertex() {
@@ -34,9 +36,12 @@ void fragment() {
 		float inside = smoothstep(0.0, 0.36, min(edge.x, min(edge.y, edge.z)));
 		scattering += platform_sunlight(point, sun_from, 5.2) * inside;
 	}
-	float density = dusk ? 0.17 : 0.21;
-	float opacity = min(dusk ? 0.15 : 0.18, 1.0 - exp(-density * scattering * stride));
+	float density = (dusk ? 0.17 : 0.21) * mix(1.0, 1.28, dusk_blend) * mix(1.0, 0.08, night_blend);
+	float opacity = min(dusk ? 0.15 : 0.18, 1.0 - exp(-density * scattering * stride)) * mix(1.0, 1.25, dusk_blend);
 	if (opacity < 0.003) discard;
-	ALBEDO = linear_to_display(dusk ? vec3(1.14, 0.80, 0.54) : vec3(1.28, 1.03, 0.76));
+	vec3 air_col = dusk ? vec3(1.14, 0.80, 0.54) : vec3(1.28, 1.03, 0.76);
+	air_col = mix(air_col, vec3(1.36, 0.68, 0.34), dusk_blend);
+	air_col = mix(air_col, vec3(0.28, 0.46, 0.82), night_blend);
+	ALBEDO = linear_to_display(air_col);
 	ALPHA = opacity;
 }

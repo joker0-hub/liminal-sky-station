@@ -7,6 +7,8 @@ uniform float reflection_roughness = 1.35;
 uniform bool authored_station_glass = false;
 uniform bool canopy_glass = false;
 uniform bool web_glazing = false;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 
 float glass_fresnel(float facing, float index_of_refraction) {
 	float transmitted = sqrt(1.0 - (1.0 - facing * facing) / (index_of_refraction * index_of_refraction));
@@ -23,19 +25,40 @@ void fragment() {
 	vec3 ray = mat3(INV_VIEW_MATRIX) * reflect(-eye, normal);
 	vec2 uv = vec2(0.5 + atan(ray.x, -ray.z) / TAU, 0.5 - asin(clamp(ray.y, -1.0, 1.0)) / PI);
 	vec3 reflection = min(textureLod(sky_radiance, uv, reflection_roughness).rgb, vec3(1.4));
+	// 按时刻调整玻璃采样的天空环境反射色彩与亮度
+	vec3 env_tint = vec3(1.0);
+	env_tint = mix(env_tint, vec3(1.18, 0.72, 0.62), dusk_blend);
+	env_tint = mix(env_tint, vec3(0.09, 0.19, 0.42), night_blend);
+	reflection *= env_tint;
+	vec3 world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// 相机离车站较远（云海全景/桥拱视角）时增强琉璃穹顶暖金泛光，站内仰望时保持高透以清晰观看银河繁星
+	float exterior_view = smoothstep(14.0, 34.0, distance(CAMERA_POSITION_WORLD, vec3(14.0, 14.0, -0.5)));
+
 	if (authored_station_glass) {
-		float sheen = pow(max(0.0, dot(ray, normalize(vec3(-0.69, 0.45, -0.56)))), 15.0);
+		float sheen = pow(max(0.0, dot(ray, normalize(vec3(-0.69, 0.45, -0.56)))), 15.0) * (1.0 - night_blend);
+		vec3 sheen_tint = mix(vec3(0.26, 0.23, 0.17), vec3(0.55, 0.30, 0.14), dusk_blend);
 		vec3 reflected_sky = reflection * vec3(0.80, 0.96, 1.09);
+		// 星夜下站内暖灯在玻璃拱顶内侧形成的琉璃琥珀透光晕染（主拱顶大厅更璀璨温暖）
+		float hall_span = smoothstep(-28.0, -14.0, world_pos.x) * (1.0 - smoothstep(32.0, 44.0, world_pos.x));
+		float dome_height = 1.0 - smoothstep(11.5, 22.0, world_pos.y) * 0.44;
+		float warm_glaze_mask = (night_blend * 1.0 + dusk_blend * 0.30) * hall_span * dome_height;
+		float warm_glaze_power = mix(0.22, 1.18, exterior_view) * (canopy_glass ? 1.15 : 0.88);
+		vec3 warm_glaze = vec3(1.55, 0.84, 0.26) * warm_glaze_mask * warm_glaze_power * (0.58 + 0.42 * (1.0 - facing));
+
 		if (web_glazing) {
-			ALBEDO = reflected_sky * vec3(0.82, 1.02, 1.18) + vec3(0.12, 0.26, 0.44)
-				+ vec3(0.35, 0.28, 0.18) * sheen;
+			vec3 base_blue = mix(vec3(0.12, 0.26, 0.44), vec3(0.16, 0.12, 0.20), dusk_blend);
+			base_blue = mix(base_blue, vec3(0.025, 0.055, 0.13), night_blend);
+			ALBEDO = reflected_sky * vec3(0.82, 1.02, 1.18) + base_blue
+				+ vec3(0.35, 0.28, 0.18) * sheen * (1.0 + 0.65 * dusk_blend) + warm_glaze;
 			float falloff = 1.0 - facing;
-			ALPHA = (canopy_glass ? 0.105 : 0.088) + 0.27 * falloff * falloff + 0.065 * sheen;
+			ALPHA = (canopy_glass ? 0.105 : 0.088) + 0.27 * falloff * falloff + 0.065 * sheen
+				+ warm_glaze_mask * mix(0.03, 0.20, exterior_view);
 		} else {
 			float fresnel = glass_fresnel(facing, 1.45);
-			ALBEDO = reflected_sky + vec3(0.26, 0.23, 0.17) * sheen;
+			ALBEDO = reflected_sky + sheen_tint * sheen + warm_glaze;
 			ALPHA = canopy_glass ? 0.060 + 0.18 * pow(1.0 - facing, 2.9) + 0.040 * sheen
 				: min(0.25, 0.046 + 0.34 * fresnel + 0.047 * sheen);
+			ALPHA = min(0.42, ALPHA + warm_glaze_mask * mix(0.03, 0.22, exterior_view));
 		}
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 		ALBEDO = linear_to_display(ALBEDO);

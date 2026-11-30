@@ -10,6 +10,7 @@ signal train_requested
 signal mute_requested
 signal ambience_requested
 signal bgm_requested
+signal time_mode_requested(mode: int)
 
 
 ## 极简四柱动态声波绘制控件，致敬设定图右下角 SOUND ON / OFF 风格。
@@ -74,6 +75,8 @@ const INTERFACE_REGULAR := preload("res://assets/fonts/liminal-sans.otf")
 const INTERFACE_BOLD := preload("res://assets/fonts/liminal-sans-bold.otf")
 const VIEW_LABELS := ["月台", "云海", "桥拱", "车厢"]
 const VIEW_NAMES := ["PlatformView", "CloudView", "ViaductView", "CarriageView"]
+const TIME_LABELS := ["晴昼", "暮光", "星夜"]
+const TIME_NAMES := ["DayTime", "DuskTime", "NightTime"]
 
 var sans: Font
 var bold: Font
@@ -102,6 +105,8 @@ var ambience_button: Button
 var bgm_button: Button
 var toggle_button: Button
 var shot_buttons: Array[Button] = []
+var time_buttons: Array[Button] = []
+var active_time_mode := 0
 var interface_hidden := false
 var muted := false
 var ambience_enabled := true
@@ -405,6 +410,18 @@ func _build_interface() -> void:
 	train_button.pressed.connect(func(): train_requested.emit())
 	bar.add_child(train_button)
 
+	bar.add_child(_divider(16))
+
+	for mode_idx in TIME_LABELS.size():
+		var t_btn := _button(TIME_LABELS[mode_idx], 13)
+		t_btn.name = TIME_NAMES[mode_idx]
+		t_btn.custom_minimum_size = Vector2(54, 30)
+		t_btn.tooltip_text = "切换天空时刻：%s（N 循环切换）" % TIME_LABELS[mode_idx]
+		t_btn.pressed.connect(func(): time_mode_requested.emit(mode_idx))
+		bar.add_child(t_btn)
+		time_buttons.append(t_btn)
+	set_time_mode(0)
+
 	hint = _label("", 12, MUTED, sans, true)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -536,6 +553,13 @@ func set_doors_open(is_open: bool) -> void:
 		_style_pill_button(door_button, doors_open, true)
 
 
+## 同步天空时刻切换按钮的选中状态（0=晴昼, 1=暮光, 2=星夜）。
+func set_time_mode(mode: int) -> void:
+	active_time_mode = clampi(mode, 0, TIME_LABELS.size() - 1)
+	for slot in time_buttons.size():
+		_style_pill_button(time_buttons[slot], slot == active_time_mode, true)
+
+
 func set_display(index: int, walking: bool, captured: bool) -> void:
 	active_index = index
 	var cloud_view := index == 1
@@ -543,11 +567,11 @@ func set_display(index: int, walking: bool, captured: bool) -> void:
 	var view_name: String = "自由探索" if walking else (String(VIEW_LABELS[index]) if index >= 0 and index < VIEW_LABELS.size() else "月台")
 	mode_label.text = view_name
 	if cloud_view:
-		hint.text = "左键环视  ·  右键平移  ·  滚轮进退  ·  WASD 移动  ·  Q / E 升降"
+		hint.text = "左键环视  ·  右键平移  ·  滚轮进退  ·  WASD 移动  ·  Q / E 升降  ·  N 时刻"
 	elif captured:
-		hint.text = "WASD 步行  ·  鼠标环视  ·  E 开关车门  ·  Esc 释放光标"
+		hint.text = "WASD 步行  ·  鼠标环视  ·  E 开关车门  ·  N 切换时刻  ·  Esc 释放光标"
 	else:
-		hint.text = "1-4 切换机位  ·  Tab 步行  ·  E 车门  ·  T 重播进站  ·  H 隐藏界面"
+		hint.text = "1-4 机位  ·  Tab 步行  ·  E 车门  ·  T 进站  ·  N 切换时刻  ·  H 隐藏界面"
 	for slot in shot_buttons.size():
 		_style_pill_button(shot_buttons[slot], slot == index, true)
 	walk_button.visible = can_walk

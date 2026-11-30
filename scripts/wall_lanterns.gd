@@ -41,6 +41,7 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 		var extent := Vector3(glow_mesh.size.x, glow_mesh.size.y, glow_mesh.size.x)
 		glow_mesh.custom_aabb = AABB(-extent * 0.5, extent)
 
+	var compatibility := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	var lights := Node3D.new()
 	lights.name = "Wall_Lamp_Lights"
 	parent.add_child(lights)
@@ -50,6 +51,9 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 		_add_part(fixture, "Warm_Bulb", bulb_mesh, bulb_position)
 		if glow_mesh:
 			_add_part(fixture, "Bulb_Glow", glow_mesh, bulb_position)
+		# Compatibility / WebGL 2 单网格最多 8 盏动态点光：车厢 24 盏壁灯保留完整发光模型，实际照明并入车内 6 盏顶棚灯 + 1 盏司机室灯（共 7 盏 ≤ 8）彻底避免闪灭
+		if cabin and compatibility:
+			continue
 		var light := _light(cabin, web_cabin)
 		light.name = (String(fixture.name) + "｜内置光源").validate_node_name()
 		light.position = lights.to_local(fixture.to_global(bulb_position))
@@ -161,15 +165,14 @@ static func _bulb(cabin: bool, web_cabin: bool) -> CapsuleMesh:
 static func _light(cabin: bool, web_cabin: bool) -> OmniLight3D:
 	var point := OmniLight3D.new()
 	point.light_color = Color("#ffd39c") if cabin else Color("#ffd19a")
-	point.light_energy = 0.63 if cabin else 1.48
+	point.light_energy = 0.63 if cabin else 1.72
 	point.light_volumetric_fog_energy = 0.0
-	point.light_specular = 0.08 if cabin else 0.15
-	point.omni_range = 2.60 if cabin else 4.00
-	point.omni_attenuation = 1.55 if cabin else 1.38
+	point.light_specular = 0.08 if cabin else 0.16
+	point.omni_range = 2.60 if cabin else 5.60
+	point.omni_attenuation = 1.55 if cabin else 1.32
 	point.light_cull_mask = 2 if cabin else 17
-	point.distance_fade_enabled = true
-	point.distance_fade_begin = 10.0 if cabin else 17.0
-	point.distance_fade_length = 7.5 if cabin else 13.0
+	# 禁用距离淡出，确保所有站台与车厢壁灯在任意距离和视角下恒定常亮不熄灭
+	point.distance_fade_enabled = false
 	if web_cabin:
 		point.light_energy = 1.88
 		point.light_specular = 0.20

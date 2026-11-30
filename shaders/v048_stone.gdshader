@@ -10,6 +10,8 @@ uniform sampler2D reflected_scene : filter_linear, repeat_disable;
 uniform bool reflect_deck = false;
 uniform vec3 raking_lamp_position;
 uniform vec3 raking_lamp_color;
+uniform float dusk_blend = 0.0;
+uniform float night_blend = 0.0;
 varying vec3 stone_world_position;
 
 void vertex() {
@@ -44,48 +46,87 @@ void fragment() {
 	float angle = clamp(dot(normal_world, mat3(INV_VIEW_MATRIX) * normalize(VIEW)), 0.0, 1.0);
 	float grazing = pow(1.0 - angle, 2.8);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	float grain = filtered_finish_noise(position * 72.0);
-	float clusters = finish_patina(position * vec3(15.0, 18.0, 8.0));
-	float mineral = mix(clusters, grain, 0.40) - 0.5;
+	float grain = filtered_finish_noise(position * 68.0);
+	float clusters = finish_patina(position * vec3(16.0, 18.0, 12.0));
+	float mineral = mix(clusters, grain, 0.36) - 0.5;
 	float quartz = smoothstep(0.59, 0.84, grain) * smoothstep(0.43, 0.64, clusters);
 	float vein = (1.0 - smoothstep(0.012, 0.047, abs(clusters - 0.58)))
 		* smoothstep(0.50, 0.71, grain);
-	float detail = 1.0 + mineral * 0.82 + 0.27 * quartz + 0.21 * vein;
-	// The baked water distribution keeps the drier path and wetter window bays.
-	float broken_edge = (filtered_finish_noise(position * vec3(8.0, 6.0, 15.0)) - 0.5) * 0.37;
-	float wet = smoothstep(0.05, 0.66, surface.g + broken_edge);
-	float coat_roughness = mix(clamp(surface.b + 0.12, 0.19, 0.33), 0.09, wet);
-	ALBEDO = stone * vec3(0.43, 0.55, 0.77) * detail * mix(1.0, 0.81, wet);
-	ROUGHNESS = clamp(surface.r + 0.14 * mineral - 0.15 * wet, 0.18, 0.68);
-	CLEARCOAT = 0.88 * wet;
-	CLEARCOAT_ROUGHNESS = coat_roughness;
-	SPECULAR = mix(0.32, 0.26, wet);
-	vec3 glow = (incident * vec3(0.42, 0.50, 0.71) + stone * 0.026) * detail * mix(1.0, 0.83, wet);
-	CLEARCOAT *= 0.28;
-	CLEARCOAT_ROUGHNESS = max(coat_roughness, 0.30);
-	ROUGHNESS = max(ROUGHNESS, 0.36);
-	NORMAL = finish_relief(VERTEX, normalize(NORMAL), 0.00068 * (grain + 0.44 * clusters) * mix(1.0, 0.36, wet));
-	float lobe = exp2((raking - 1.0) * mix(55.0, 94.0, wet)) * lamp_falloff;
-	glow += raking_lamp_color * vec3(1.0, 0.71, 0.41) * lobe * mix(0.13, 0.72, wet);
+	float detail = 1.0 + mineral * 0.56 + 0.16 * quartz + 0.14 * vein;
+	// 与 Forward+ 保持完全一致的 stone_surface 湿度分布，确保网页版湿润区边界与本地 Godot 严格一致
+	float wet = smoothstep(0.0, 0.72, surface.g);
+	float coat_roughness = clamp(surface.b, 0.08, 0.45);
+	vec3 stone_albedo_tint = mix(vec3(0.52, 0.56, 0.70), vec3(0.58, 0.55, 0.65), dusk_blend);
+	stone_albedo_tint = mix(stone_albedo_tint, vec3(0.64, 0.63, 0.70), night_blend);
+	ALBEDO = stone * stone_albedo_tint * detail * mix(1.0, 0.90, wet);
+	ROUGHNESS = clamp(surface.r + 0.10 * mineral - 0.06 * wet, 0.24, 0.72);
+	CLEARCOAT = surface.g * 0.55;
+	CLEARCOAT_ROUGHNESS = max(coat_roughness, 0.14);
+	SPECULAR = 0.36;
+	vec3 incident_tint = vec3(0.48, 0.52, 0.69);
+	incident_tint = mix(incident_tint, vec3(0.72, 0.40, 0.35), dusk_blend);
+	incident_tint = mix(incident_tint, vec3(0.042, 0.088, 0.195), night_blend);
+	float base_ambient_scale = mix(1.0, 0.28, night_blend);
+	vec3 glow = (incident * incident_tint + stone * (0.030 * base_ambient_scale)) * detail * mix(1.0, 0.92, wet);
+	NORMAL = finish_relief(VERTEX, normalize(NORMAL), 0.00088 * (grain + 0.34 * clusters) * mix(1.0, 0.45, wet));
+	float lobe = exp2((raking - 1.0) * mix(42.0, 76.0, wet)) * lamp_falloff;
+	vec3 raking_tint = mix(vec3(1.0, 0.74, 0.46), vec3(1.25, 0.64, 0.30), dusk_blend);
+	glow += raking_lamp_color * raking_tint * lobe * mix(0.14, 0.68, wet) * (1.0 - night_blend);
+	// Compatibility / WebGL 2 单网格最多 8 盏动态点光，用解析方式精确补齐 4 盏站台壁灯与穹顶走廊暖光，与 Forward+ 严格对齐
+	if (dusk_blend > 0.001 || night_blend > 0.001) {
+		float warm_factor = dusk_blend * 0.24 + night_blend * 1.0;
+		vec3 lantern_pos[4] = vec3[4](
+			vec3(-8.50, 12.20, -3.25),
+			vec3(4.70, 12.20, -3.36),
+			vec3(28.36, 12.20, -3.36),
+			vec3(34.00, 12.17, -3.36)
+		);
+		vec3 lantern_diff = vec3(0.0);
+		vec3 lantern_spec = vec3(0.0);
+		for (int li = 0; li < 4; li++) {
+			vec3 delta = lantern_pos[li] - position;
+			float d2 = dot(delta, delta);
+			vec3 ldir = delta * inversesqrt(max(d2, 0.01));
+			float ndl = max(0.0, dot(normal_world, ldir));
+			float att = 1.0 / (1.0 + d2 * 0.085);
+			lantern_diff += vec3(1.0, 0.58, 0.22) * (att * ndl * 0.62);
+			float spec_dot = max(0.0, dot(reflected_ray, ldir));
+			lantern_spec += vec3(1.0, 0.68, 0.30) * (pow(spec_dot, mix(22.0, 68.0, wet)) * att * mix(0.08, 0.42, wet));
+		}
+		// 沿玻璃拱顶大厅走廊的柔和暖金穹顶漫射光带 + 左侧列车暖窗溢出光
+		float hall_x = smoothstep(-22.0, -8.0, position.x) * (1.0 - smoothstep(34.0, 44.0, position.x));
+		float hall_z = exp(-pow((position.z + 1.05) * 0.28, 2.0));
+		vec3 hall_warm = vec3(1.0, 0.56, 0.20) * (hall_x * hall_z * 0.26);
+		float train_x = smoothstep(-13.0, -8.0, position.x) * (1.0 - smoothstep(15.5, 19.5, position.x));
+		float train_z = exp(-pow((position.z - 3.95) * 0.36, 2.0));
+		vec3 train_warm = vec3(1.0, 0.62, 0.24) * (train_x * train_z * 0.34);
+		glow += (stone * detail * (lantern_diff + hall_warm + train_warm) + lantern_spec) * warm_factor;
+	}
 	if (reflect_deck) {
-		float fresnel = mix(0.019 + 0.10 * grazing, 0.074 + 0.54 * grazing, wet);
-		// 微风拂过薄水膜产生的双层缓动涟漪（仅湿润区域可见）
-		vec3 ripple_a = position * vec3(9.5, 4.0, 18.0) + vec3(TIME * 0.34, 0.0, TIME * 0.21);
-		vec3 ripple_b = position * vec3(14.0, 4.0, 11.0) + vec3(-TIME * 0.22, 0.0, TIME * 0.29);
+		// 对齐 Forward+ 的薄水菲涅耳曲线与微风涟漪幅度，克制净石薄水质感
+		float fresnel_boost = mix(1.0, 1.46, night_blend) * mix(1.0, 1.15, dusk_blend);
+		float fresnel = mix(0.015 + 0.090 * grazing, 0.048 + 0.36 * grazing, wet) * fresnel_boost;
+		vec3 ripple_a = position * vec3(9.5, 4.0, 18.0) + vec3(TIME * 0.32, 0.0, TIME * 0.19);
+		vec3 ripple_b = position * vec3(14.0, 4.0, 11.0) + vec3(-TIME * 0.20, 0.0, TIME * 0.26);
 		vec2 ripples = vec2(
 			filtered_finish_noise(ripple_a) * 0.65 + filtered_finish_noise(ripple_b) * 0.35,
 			filtered_finish_noise(ripple_a + vec3(5.3, 2.1, 9.0)) * 0.65 + filtered_finish_noise(ripple_b + vec3(3.7, 1.4, 6.2)) * 0.35
 		) - 0.5;
 		vec3 reflected = display_to_linear(deck_reflection(SCREEN_UV,
-			ripples * vec2(0.0075, 0.013) * wet, 0.22 + coat_roughness * 4.4));
-		// Bring out warm highlights in the reflected window light.
-		float window_light = smoothstep(0.12, 0.61, reflected.r);
-		reflected *= mix(vec3(1.0), vec3(1.55, 1.17, 0.81), window_light);
+			ripples * vec2(0.0048, 0.0085) * wet, 0.26 + surface.b * 3.2));
+		// 突出倒影中的暖灯与列车窗光（星夜下与 Forward+ 保持同样鲜明的鎏金暖光倒影）
+		float window_light = smoothstep(0.14, 0.64, reflected.r);
+		float warm_dominance = smoothstep(0.02, 0.26, reflected.r - reflected.b);
+		vec3 warm_boost = mix(vec3(1.38, 1.10, 0.84), vec3(1.92, 1.38, 0.82), night_blend * warm_dominance);
+		reflected *= mix(vec3(1.0), warm_boost, max(window_light * 0.72, warm_dominance * night_blend));
 		glow += reflected * fresnel * smoothstep(0.76, 0.98, normal_world.y);
 	}
-	// The baked irradiance retains the soft window pattern on the stone.
-	ALBEDO = linear_to_display(ALBEDO * 0.57);
-	glow = linear_to_display(glow + stone * vec3(0.044, 0.063, 0.086));
+	float albedo_scale = mix(0.72, 0.78, dusk_blend);
+	albedo_scale = mix(albedo_scale, 0.94, night_blend);
+	ALBEDO = linear_to_display(ALBEDO * albedo_scale);
+	vec3 stone_floor_lift = mix(vec3(0.030, 0.044, 0.062), vec3(0.036, 0.026, 0.034), dusk_blend);
+	stone_floor_lift = mix(stone_floor_lift, vec3(0.006, 0.013, 0.028), night_blend);
+	glow = linear_to_display(glow + stone * stone_floor_lift);
 #else
 	float grain = filtered_finish_noise(position * 66.0);
 	float clusters = finish_patina(position * 18.0);
@@ -97,16 +138,28 @@ void fragment() {
 	CLEARCOAT_ROUGHNESS = surface.b;
 	SPECULAR = 0.36;
 	NORMAL = finish_relief(VERTEX, normalize(NORMAL), 0.001275 * (grain + 0.28 * clusters));
-	vec3 glow = (incident * vec3(0.59, 0.57, 0.68) + stone * 0.036) * detail;
+	vec3 incident_tint = vec3(0.59, 0.57, 0.68);
+	incident_tint = mix(incident_tint, vec3(0.76, 0.43, 0.36), dusk_blend);
+	incident_tint = mix(incident_tint, vec3(0.055, 0.115, 0.245), night_blend);
+	vec3 floor_lift = mix(vec3(0.036), vec3(0.028, 0.022, 0.026), dusk_blend);
+	floor_lift = mix(floor_lift, vec3(0.007, 0.015, 0.032), night_blend);
+	vec3 glow = (incident * incident_tint + stone * floor_lift) * detail;
 	float lobe = exp2((raking - 1.0) * 36.0) * lamp_falloff;
-	glow += raking_lamp_color * lobe * 0.92 * smoothstep(0.79, 0.98, raking);
+	vec3 raking_tint = mix(vec3(1.0), vec3(1.25, 0.72, 0.42), dusk_blend);
+	glow += raking_lamp_color * raking_tint * lobe * 0.92 * smoothstep(0.79, 0.98, raking) * (1.0 - night_blend);
 	if (reflect_deck) {
 		float wet = smoothstep(0.0, 0.72, surface.g);
-		float fresnel = mix(0.014 + 0.087 * grazing, 0.042 + 0.32 * grazing, wet);
+		float fresnel_boost = mix(1.0, 1.68, night_blend) * mix(1.0, 1.15, dusk_blend);
+		float fresnel = mix(0.014 + 0.087 * grazing, 0.042 + 0.32 * grazing, wet) * fresnel_boost;
 		vec3 ripple_coords = position * vec3(9.5, 4.0, 18.0) + vec3(TIME * 0.32, 0.0, TIME * 0.19);
 		vec2 ripples = (vec2(filtered_finish_noise(ripple_coords),
 			filtered_finish_noise(ripple_coords + vec3(5.3, 2.1, 9.0))) - 0.5) * vec2(0.0045, 0.008) * wet;
-		glow += deck_reflection(SCREEN_UV, ripples, 0.28 + surface.b * 3.1) * fresnel;
+		vec3 reflected = deck_reflection(SCREEN_UV, ripples, 0.28 + surface.b * 3.1);
+		if (night_blend > 0.001) {
+			float warm_sig = smoothstep(0.02, 0.32, reflected.r - reflected.b);
+			reflected *= mix(vec3(1.0), vec3(1.85, 1.36, 0.82), warm_sig * night_blend);
+		}
+		glow += reflected * fresnel;
 	}
 #endif
 	EMISSION = glow;
