@@ -12,7 +12,24 @@ OUTPUT = Path(__file__).resolve().parents[2] / "liminal-godot-web"
 
 
 class WebFiles(SimpleHTTPRequestHandler):
-    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".wasm": "application/wasm"}
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".wasm": "application/wasm",
+        ".pck": "application/octet-stream",
+        ".json": "application/json",
+    }
+
+    def end_headers(self):
+        # 内容寻址分片启用长缓存，便于本地复现二次秒开体验
+        if self.path.startswith("/chunks/"):
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        super().end_headers()
+
+    def copyfile(self, source, outputfile):
+        try:
+            super().copyfile(source, outputfile)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            pass
 
 
 def serve(port, open_browser):

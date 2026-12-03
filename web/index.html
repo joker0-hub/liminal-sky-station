@@ -317,6 +317,15 @@
 			text-shadow: 0 1px 10px rgba(8, 16, 28, 0.8);
 			animation: buttonReveal 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
 		}
+		.loading-sub {
+			margin: 0;
+			min-height: 18px;
+			font-size: 12px;
+			letter-spacing: 0.08em;
+			color: rgba(240, 203, 152, 0.78);
+			text-shadow: 0 1px 10px rgba(8, 16, 28, 0.78);
+		}
+		.loading-sub[hidden] { display: none; }
 		#status-notice {
 			margin: 0;
 			color: #ffd7a6;
@@ -363,6 +372,7 @@
 				<div class="progress-track" id="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="车站资源加载进度">
 					<div class="progress-fill" id="progress-fill"></div>
 				</div>
+				<p class="loading-sub" id="loading-sub" hidden></p>
 			</div>
 
 			<div class="cta-row" id="enter-row" hidden>
@@ -375,7 +385,7 @@
 
 			<p id="status-notice" role="alert" hidden></p>
 			<button id="retry" class="btn-enter" type="button" hidden>
-				<span>重新加载</span>
+				<span id="retry-label">重新加载</span>
 				<span class="arrow" aria-hidden="true">↻</span>
 			</button>
 			<noscript>请启用 JavaScript 进入车站。</noscript>
@@ -410,166 +420,715 @@
 			window.addEventListener('keydown', window.unlockStationAudio, { passive: true, capture: true });
 		})();
 	</script>
-	<script src="$GODOT_URL"></script>
+	<script id="godot-loader" src="$GODOT_URL" defer></script>
 	<script>
-		const canvas = document.querySelector('#canvas');
-		const status = document.querySelector('#status');
-		const poster = status.querySelector('.opening-view');
-		const loadingState = status.querySelector('#loading-state');
-		const progressTrack = status.querySelector('#progress-track');
-		const progressFill = status.querySelector('#progress-fill');
-		const loading = status.querySelector('#loading');
-		const percent = status.querySelector('#percent');
-		const notice = status.querySelector('#status-notice');
-		const enterRow = status.querySelector('#enter-row');
-		const enter = status.querySelector('#enter');
-		const retry = status.querySelector('#retry');
-		const clockEl = status.querySelector('#station-clock');
-		let enterStation;
-		let preparing = false;
+		window.addEventListener('DOMContentLoaded', () => {
+			const loaderTag = document.querySelector('#godot-loader');
+			const GODOT_SCRIPT_URL = loaderTag?.getAttribute('src') || './index.js';
+			const GODOT_THREADS_ENABLED = $GODOT_THREADS_ENABLED;
+			const GODOT_CONFIG = $GODOT_CONFIG;
+			const ASSET_MANIFEST = /*__LIMINAL_MANIFEST__*/null;
+			const CACHE_NAME = 'liminal-sky-station-v1';
+			const STALL_TIMEOUT_MS = 15000;
+			const MAX_PART_ATTEMPTS = 6;
+			const BOOT_SOFT_NOTICE_MS = 18000;
+			const BOOT_HARD_TIMEOUT_MS = 75000;
 
-		// 同步显示车站当地时钟，与站内大挂钟遥相呼应
-		function updateClock() {
-			const now = new Date();
-			const hh = String(now.getHours()).padStart(2, '0');
-			const mm = String(now.getMinutes()).padStart(2, '0');
-			if (clockEl) clockEl.textContent = `${hh}:${mm}`;
-		}
-		updateClock();
-		setInterval(updateClock, 15000);
+			const canvas = document.querySelector('#canvas');
+			const status = document.querySelector('#status');
+			const poster = status.querySelector('.opening-view');
+			const loadingState = status.querySelector('#loading-state');
+			const progressTrack = status.querySelector('#progress-track');
+			const progressFill = status.querySelector('#progress-fill');
+			const loading = status.querySelector('#loading');
+			const loadingSub = status.querySelector('#loading-sub');
+			const percent = status.querySelector('#percent');
+			const notice = status.querySelector('#status-notice');
+			const enterRow = status.querySelector('#enter-row');
+			const enter = status.querySelector('#enter');
+			const retry = status.querySelector('#retry');
+			const retryLabel = status.querySelector('#retry-label');
+			const clockEl = status.querySelector('#station-clock');
 
-		// 按下载阶段切换贴合世界观的加载提示句
-		const loadingPhrases = [
-			'正在校准云海风向',
-			'正在点亮站台壁灯',
-			'正在铺设湿润青石与倒影',
-			'列车正穿越西侧云层',
-		];
+			let enterStation = null;
+			let preparing = false;
+			let bootSettled = false;
+			let retryMode = 'reload'; // 'resume' | 'reload'
+			let softTimer = null;
+			let hardTimer = null;
+			let bootRejectionHandler = null;
+			const memStore = new Map();
+			const bootStartAt = performance.now();
 
-		// Keep display aspect and cap the backing buffer at 2560 × 1440.
-		function sizeCanvas() {
-			const { width, height } = canvas.getBoundingClientRect();
-			if (!width || !height) return;
-			const ratio = Math.min(devicePixelRatio, 2560 / width, 1440 / height);
-			const w = Math.max(1, Math.round(width * ratio));
-			const h = Math.max(1, Math.round(height * ratio));
-			if (canvas.width !== w) canvas.width = w;
-			if (canvas.height !== h) canvas.height = h;
-		}
-		sizeCanvas();
-		new ResizeObserver(sizeCanvas).observe(canvas);
-		window.addEventListener('resize', sizeCanvas);
+			const stats = window.__liminalLoaderStats = {
+				version: ASSET_MANIFEST?.v || 'single',
+				chunked: Boolean(ASSET_MANIFEST),
+				totalParts: 0,
+				cachedParts: 0,
+				fetchedParts: 0,
+				retries: 0,
+				downloadMs: 0,
+				initMs: 0,
+				totalMs: 0,
+			};
 
-		const settings = new URLSearchParams(location.search);
-		window.stationNativeResolution = settings.get('quality') === '2k';
-		if (settings.has('stats')) window.liminalRender = {};
+			// 同步显示车站当地时钟，与站内大挂钟遥相呼应
+			function updateClock() {
+				const now = new Date();
+				const hh = String(now.getHours()).padStart(2, '0');
+				const mm = String(now.getMinutes()).padStart(2, '0');
+				if (clockEl) clockEl.textContent = `${hh}:${mm}`;
+			}
+			updateClock();
+			setInterval(updateClock, 15000);
 
-		// Measure the display while downloading the engine and resource pack.
-		window.stationDisplayHz = 60;
-		{
-			const intervals = [];
-			let previous = 0;
-			function measure(timestamp) {
-				if (previous && timestamp > previous) intervals.push(timestamp - previous);
-				previous = timestamp;
-				if (intervals.length < 18) {
-					requestAnimationFrame(measure);
-				} else {
-					intervals.sort((a, b) => a - b);
-					window.stationDisplayHz = 1000 / intervals[4];
+			// 按下载阶段切换贴合世界观的加载提示句
+			const loadingPhrases = [
+				'正在校准云海风向',
+				'正在点亮站台壁灯',
+				'正在铺设湿润青石与倒影',
+				'列车正穿越西侧云层',
+			];
+
+			// Keep display aspect and cap the backing buffer at 2560 × 1440.
+			function sizeCanvas() {
+				const { width, height } = canvas.getBoundingClientRect();
+				if (!width || !height) return;
+				const ratio = Math.min(devicePixelRatio, 2560 / width, 1440 / height);
+				const w = Math.max(1, Math.round(width * ratio));
+				const h = Math.max(1, Math.round(height * ratio));
+				if (canvas.width !== w) canvas.width = w;
+				if (canvas.height !== h) canvas.height = h;
+			}
+			sizeCanvas();
+			new ResizeObserver(sizeCanvas).observe(canvas);
+			window.addEventListener('resize', sizeCanvas);
+
+			const settings = new URLSearchParams(location.search);
+			window.stationNativeResolution = settings.get('quality') === '2k';
+			if (settings.has('stats')) window.liminalRender = {};
+
+			// Measure the display while downloading the engine and resource pack.
+			window.stationDisplayHz = 60;
+			{
+				const intervals = [];
+				let previous = 0;
+				function measure(timestamp) {
+					if (previous && timestamp > previous) intervals.push(timestamp - previous);
+					previous = timestamp;
+					if (intervals.length < 18) {
+						requestAnimationFrame(measure);
+					} else {
+						intervals.sort((a, b) => a - b);
+						window.stationDisplayHz = 1000 / intervals[4];
+					}
+				}
+				requestAnimationFrame(measure);
+			}
+
+			function clearBootGuards() {
+				if (softTimer) { clearTimeout(softTimer); softTimer = null; }
+				if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+				if (bootRejectionHandler) {
+					window.removeEventListener('unhandledrejection', bootRejectionHandler);
+					bootRejectionHandler = null;
 				}
 			}
-			requestAnimationFrame(measure);
-		}
 
-		function fail(message, detail) {
-			if (detail) console.error(detail);
-			status.hidden = false;
-			status.classList.remove('is-leaving');
-			poster.classList.remove('is-faded');
-			poster.hidden = false;
-			loadingState.hidden = true;
-			enterRow.hidden = true;
-			canvas.inert = true;
-			notice.textContent = message;
-			notice.hidden = false;
-			retry.hidden = false;
-			retry.focus();
-		}
-		window.stationOpeningFailed = () => fail('车站场景加载失败，请重新加载。');
-		window.stationOpeningReady = callback => {
-			if (!notice.hidden) return;
-			enterStation = callback;
-			// 静态图丝滑淡出，柔和展露下方正在呼吸运镜的实时云海车站
-			poster.classList.add('is-faded');
-			setTimeout(() => { poster.hidden = true; }, 1100);
-			loadingState.hidden = true;
-			enterRow.hidden = false;
-			if (document.activeElement === document.body) enter.focus({ preventScroll: true });
-		};
-		enter.addEventListener('click', () => {
-			if (!enterStation) return;
-			const cb = enterStation;
-			enterStation = null;
-			window.unlockStationAudio?.();
-			canvas.inert = false;
-			canvas.focus({ preventScroll: true });
-			status.classList.add('is-leaving');
-			cb();
-			setTimeout(() => { window.unlockStationAudio?.(); }, 120);
-			setTimeout(() => { status.hidden = true; }, 800);
-		});
-		retry.addEventListener('click', () => location.reload());
-		canvas.addEventListener('webglcontextlost', event => {
-			event.preventDefault();
-			event.stopImmediatePropagation();
-			document.exitPointerLock?.();
-			fail('图形连接已中断，请重新加载车站。');
-		});
+			function setSubNotice(text) {
+				if (!text) {
+					loadingSub.textContent = '';
+					loadingSub.hidden = true;
+				} else {
+					loadingSub.textContent = text;
+					loadingSub.hidden = false;
+				}
+			}
 
-		const missing = typeof Engine === 'undefined'
-			? ['Godot loader unavailable']
-			: Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED });
-		if (missing.length) {
-			const message = typeof Engine === 'undefined'
-				? '车站加载失败，请重新加载。'
-				: '当前浏览器无法运行车站，请确认已启用 WebGL 2。';
-			fail(message, missing.join('\n'));
-		} else {
-			const config = $GODOT_CONFIG;
-			const pack = config.mainPack || `${config.executable}.pck`;
-			const engine = new Engine({
-				...config,
-				canvas,
-				focusCanvas: false,
-				onProgress(current, total) {
-					if (preparing || loadingState.hidden || total <= 0) return;
-					const ratio = Math.min(1, current / total);
+			function fail(message, detail, mode = 'reload') {
+				clearBootGuards();
+				if (detail) console.error(detail);
+				retryMode = mode;
+				retryLabel.textContent = mode === 'resume' ? '继续加载' : '重新加载';
+				status.hidden = false;
+				status.classList.remove('is-leaving');
+				poster.classList.remove('is-faded');
+				poster.hidden = false;
+				loadingState.hidden = true;
+				enterRow.hidden = true;
+				canvas.inert = true;
+				notice.textContent = message;
+				notice.hidden = false;
+				retry.hidden = false;
+				retry.focus();
+			}
+
+			function resetForResume() {
+				notice.hidden = true;
+				notice.textContent = '';
+				retry.hidden = true;
+				enterRow.hidden = true;
+				loadingState.hidden = false;
+				progressTrack.classList.remove('is-indeterminate');
+				setSubNotice('正在断点续传剩余片段…');
+			}
+
+			window.stationOpeningFailed = () => fail('车站场景加载失败，请重新加载。', null, 'reload');
+			window.stationOpeningReady = callback => {
+				if (!notice.hidden) return;
+				bootSettled = true;
+				clearBootGuards();
+				stats.totalMs = Math.round(performance.now() - bootStartAt);
+				enterStation = callback;
+				// 静态图丝滑淡出，柔和展露下方正在呼吸运镜的实时云海车站
+				poster.classList.add('is-faded');
+				setTimeout(() => { poster.hidden = true; }, 1100);
+				loadingState.hidden = true;
+				enterRow.hidden = false;
+				if (document.activeElement === document.body) enter.focus({ preventScroll: true });
+				pruneStaleCache().catch(() => {});
+			};
+
+			enter.addEventListener('click', () => {
+				if (!enterStation) return;
+				const cb = enterStation;
+				enterStation = null;
+				window.unlockStationAudio?.();
+				canvas.inert = false;
+				canvas.focus({ preventScroll: true });
+				status.classList.add('is-leaving');
+				cb();
+				setTimeout(() => { window.unlockStationAudio?.(); }, 120);
+				setTimeout(() => { status.hidden = true; }, 800);
+			});
+
+			retry.addEventListener('click', () => {
+				if (retryMode === 'resume' && !preparing) {
+					resetForResume();
+					bootStation();
+				} else {
+					location.reload();
+				}
+			});
+
+			canvas.addEventListener('webglcontextlost', event => {
+				event.preventDefault();
+				event.stopImmediatePropagation();
+				document.exitPointerLock?.();
+				fail('图形连接已中断，请重新加载车站。', null, 'reload');
+			});
+
+			function sleep(ms) {
+				return new Promise(resolve => setTimeout(resolve, ms));
+			}
+
+			function cacheKeyFor(relUrl) {
+				return new URL(relUrl, location.href).href;
+			}
+
+			async function openAssetCache() {
+				if (!('caches' in window)) return null;
+				try {
+					return await caches.open(CACHE_NAME);
+				} catch {
+					return null;
+				}
+			}
+
+			async function pruneStaleCache() {
+				if (!ASSET_MANIFEST) return;
+				const cache = await openAssetCache();
+				if (!cache) return;
+				const activeKeys = new Set();
+				for (const part of [...ASSET_MANIFEST.wasm.parts, ...ASSET_MANIFEST.pck.parts]) {
+					activeKeys.add(cacheKeyFor(part.u));
+				}
+				const requests = await cache.keys();
+				await Promise.all(
+					requests
+						.filter(req => !activeKeys.has(req.url))
+						.map(req => cache.delete(req).catch(() => false))
+				);
+			}
+
+			// 确保首屏 2K 封面图优先获得通道渲染，最多等待 550ms 即启动分片下载，避免白屏/蓝屏久等
+			function waitForPosterFirstPaint(timeoutMs = 550) {
+				if (!poster || (poster.complete && poster.naturalWidth > 0)) {
+					return Promise.resolve();
+				}
+				return new Promise(resolve => {
+					let done = false;
+					const finish = () => {
+						if (done) return;
+						done = true;
+						clearTimeout(timer);
+						poster.removeEventListener('load', finish);
+						poster.removeEventListener('error', finish);
+						resolve();
+					};
+					const timer = setTimeout(finish, timeoutMs);
+					poster.addEventListener('load', finish, { once: true });
+					poster.addEventListener('error', finish, { once: true });
+				});
+			}
+
+			// 若 defer 脚本加载因网络抖动失败，自动重试拉取 index.js
+			async function ensureGodotLoader() {
+				if (typeof Engine !== 'undefined') return true;
+				for (let attempt = 1; attempt <= 4; attempt++) {
+					try {
+						await new Promise((resolve, reject) => {
+							const script = document.createElement('script');
+							script.src = `${GODOT_SCRIPT_URL}?r=${attempt}_${Date.now()}`;
+							script.async = true;
+							script.onload = resolve;
+							script.onerror = () => reject(new Error(`Failed to load ${GODOT_SCRIPT_URL}`));
+							document.head.appendChild(script);
+						});
+						if (typeof Engine !== 'undefined') return true;
+					} catch (err) {
+						stats.retries++;
+						if (attempt < 4) await sleep(800 * attempt);
+					}
+				}
+				return typeof Engine !== 'undefined';
+			}
+
+			// 读取单个分片（带停滞超时保护、完整字节长度校验与指数退避重试）
+			async function fetchPartOnce(url, expectedSize, onByteProgress) {
+				const controller = new AbortController();
+				let stallTimer = null;
+				const bumpStall = () => {
+					if (stallTimer) clearTimeout(stallTimer);
+					stallTimer = setTimeout(() => controller.abort(new Error('stall-timeout')), STALL_TIMEOUT_MS);
+				};
+				bumpStall();
+				try {
+					const response = await fetch(url, {
+						credentials: 'same-origin',
+						signal: controller.signal,
+					});
+					if (!response.ok) {
+						const err = new Error(`HTTP ${response.status} for ${url}`);
+						err.httpStatus = response.status;
+						throw err;
+					}
+					if (!response.body || !response.body.getReader) {
+						const buf = new Uint8Array(await response.arrayBuffer());
+						if (expectedSize > 0 && buf.byteLength !== expectedSize) {
+							throw new Error(`Truncated body ${buf.byteLength}/${expectedSize}`);
+						}
+						onByteProgress(buf.byteLength);
+						return buf;
+					}
+					const reader = response.body.getReader();
+					const chunks = [];
+					let received = 0;
+					while (true) {
+						const { done, value } = await reader.read();
+						if (done) break;
+						bumpStall();
+						if (value && value.byteLength) {
+							chunks.push(value);
+							received += value.byteLength;
+							onByteProgress(received);
+						}
+					}
+					if (expectedSize > 0 && received !== expectedSize) {
+						throw new Error(`Incomplete part ${url}: ${received}/${expectedSize}`);
+					}
+					const merged = new Uint8Array(received);
+					let offset = 0;
+					for (const piece of chunks) {
+						merged.set(piece, offset);
+						offset += piece.byteLength;
+					}
+					return merged;
+				} finally {
+					if (stallTimer) clearTimeout(stallTimer);
+				}
+			}
+
+			async function fetchPartWithRetry(part, onByteProgress, onRetryNotice, isCancelled) {
+				let lastError = null;
+				for (let attempt = 1; attempt <= MAX_PART_ATTEMPTS; attempt++) {
+					if (isCancelled?.()) throw new Error('download-cancelled');
+					const reqUrl = attempt >= 3 ? `${part.u}?r=${attempt}` : part.u;
+					try {
+						return await fetchPartOnce(reqUrl, part.s, onByteProgress);
+					} catch (err) {
+						lastError = err;
+						// 若静态部署刚更新导致旧分片 404，直接告知需要刷新最新页面，不再无效重试
+						if (err && (err.httpStatus === 404 || err.httpStatus === 410)) {
+							throw err;
+						}
+						onByteProgress(0);
+						if (isCancelled?.()) throw err;
+						if (attempt < MAX_PART_ATTEMPTS) {
+							stats.retries++;
+							onRetryNotice(attempt);
+							const backoff = Math.min(8000, 600 * (2 ** (attempt - 1))) + Math.round(Math.random() * 400);
+							await sleep(backoff);
+						}
+					}
+				}
+				throw lastError || new Error(`Failed loading ${part.u}`);
+			}
+
+			async function readPartBytes(part, cache) {
+				if (memStore.has(part.u)) {
+					return memStore.get(part.u);
+				}
+				if (cache) {
+					const hit = await cache.match(cacheKeyFor(part.u));
+					if (hit) {
+						const buf = new Uint8Array(await hit.arrayBuffer());
+						if (part.s <= 0 || buf.byteLength === part.s) {
+							return buf;
+						}
+					}
+				}
+				// 极端情况下缓存被系统回收，自动兜底重新拉取该分片
+				return await fetchPartWithRetry(part, () => {}, () => {});
+			}
+
+			async function assembleGroup(group, cache) {
+				const totalSize = group.size > 0 ? group.size : group.parts.reduce((acc, p) => acc + p.s, 0);
+				if (group.parts.length === 1 && totalSize <= 0) {
+					const bytes = await readPartBytes(group.parts[0], cache);
+					memStore.delete(group.parts[0].u);
+					return bytes;
+				}
+				const output = new Uint8Array(totalSize);
+				let offset = 0;
+				for (const part of group.parts) {
+					const piece = await readPartBytes(part, cache);
+					memStore.delete(part.u);
+					if (offset + piece.byteLength > output.byteLength) {
+						throw new Error(`Assembled size overflow on ${part.u}`);
+					}
+					output.set(piece, offset);
+					offset += piece.byteLength;
+				}
+				if (offset !== output.byteLength) {
+					throw new Error(`Assembled size mismatch: ${offset}/${output.byteLength}`);
+				}
+				return output;
+			}
+
+			function buildPlan() {
+				if (ASSET_MANIFEST && ASSET_MANIFEST.wasm && ASSET_MANIFEST.pck) {
+					return ASSET_MANIFEST;
+				}
+				const exe = GODOT_CONFIG.executable || 'index';
+				const pack = GODOT_CONFIG.mainPack || `${exe}.pck`;
+				const wasmSize = GODOT_CONFIG.fileSizes?.[`${exe}.wasm`] || 0;
+				const pckSize = GODOT_CONFIG.fileSizes?.[pack] || 0;
+				return {
+					v: 'single',
+					wasm: {
+						size: wasmSize,
+						wire: Math.round(wasmSize * 0.28) || 10485760,
+						parts: [{ u: `${exe}.wasm`, s: wasmSize, w: Math.round(wasmSize * 0.28) || 10485760 }],
+					},
+					pck: {
+						size: pckSize,
+						wire: Math.round(pckSize * 0.88) || 31457280,
+						parts: [{ u: pack, s: pckSize, w: Math.round(pckSize * 0.88) || 31457280 }],
+					},
+				};
+			}
+
+			async function downloadAllParts(plan, cache) {
+				const allParts = [...plan.wasm.parts, ...plan.pck.parts];
+				const totalWire = allParts.reduce((sum, part) => sum + Math.max(1, part.w), 0);
+				stats.totalParts = allParts.length;
+				stats.cachedParts = 0;
+				stats.fetchedParts = 0;
+
+				const partWireProgress = new Float64Array(allParts.length);
+				let highWaterWire = 0;
+				let activeRetries = 0;
+
+				const renderProgress = () => {
+					if (preparing || loadingState.hidden) return;
+					let currentWire = 0;
+					for (let i = 0; i < partWireProgress.length; i++) currentWire += partWireProgress[i];
+					if (currentWire > highWaterWire) highWaterWire = currentWire;
+					const shownWire = Math.min(totalWire, highWaterWire);
+					const ratio = totalWire > 0 ? Math.min(1, shownWire / totalWire) : 0;
 					const pct = Math.floor(ratio * 100);
 					progressFill.style.width = `${pct}%`;
 					progressTrack.setAttribute('aria-valuenow', String(pct));
-					const mbNow = (current / 1048576).toFixed(1);
-					const mbAll = (total / 1048576).toFixed(1);
+					const mbNow = (shownWire / 1048576).toFixed(1);
+					const mbAll = (totalWire / 1048576).toFixed(1);
 					percent.textContent = `${pct}% · ${mbNow}/${mbAll} MB`;
 					const phraseIndex = Math.min(loadingPhrases.length - 1, Math.floor(ratio * loadingPhrases.length));
 					loading.textContent = loadingPhrases[phraseIndex];
-				},
-				onExit() { fail('车站已停止运行，请重新加载。'); },
-			});
-			Promise.all([
-				Engine.load(config.executable, config.fileSizes[`${config.executable}.wasm`]),
-				engine.init(config.executable),
-				engine.preloadFile(pack, pack),
-			]).then(() => {
+				};
+
+				// 1. 先检查哪些分片已命中本地 Cache API 或内存（实现秒级断点续传与回访秒开）
+				const pendingIndices = [];
+				await Promise.all(allParts.map(async (part, idx) => {
+					if (memStore.has(part.u)) {
+						partWireProgress[idx] = part.w;
+						stats.cachedParts++;
+						return;
+					}
+					if (cache && plan.v !== 'single') {
+						try {
+							const hit = await cache.match(cacheKeyFor(part.u));
+							if (hit && hit.headers.get('x-liminal-size') === String(part.s)) {
+								partWireProgress[idx] = part.w;
+								stats.cachedParts++;
+								return;
+							}
+						} catch {
+							// 忽略个别缓存读取错误，按网络下载处理
+						}
+					}
+					pendingIndices.push(idx);
+				}));
+
+				renderProgress();
+				if (pendingIndices.length === 0) {
+					return { allCached: true, completedRatio: 1 };
+				}
+				if (stats.cachedParts > 0) {
+					setSubNotice(`已从本地缓存恢复 ${stats.cachedParts}/${allParts.length} 个片段，正在续传剩余资源…`);
+				} else {
+					setSubNotice('');
+				}
+
+				// 2. 并发拉取未命中缓存的分片（默认 4 路；弱网抖动自动收敛为 2 路减少拥塞）
+				let cursor = 0;
+				let firstError = null;
+				let concurrency = (navigator.connection && navigator.connection.saveData) ? 2 : 4;
+				let failureStreak = 0;
+				let activeWorkers = 0;
+
+				async function worker(workerId) {
+					activeWorkers++;
+					try {
+						while (!firstError) {
+							// 若网络波动触发降级，多余并发协程优雅退出
+							if (workerId >= concurrency) return;
+							const nextPos = cursor++;
+							if (nextPos >= pendingIndices.length) return;
+							const idx = pendingIndices[nextPos];
+							const part = allParts[idx];
+							let partRetried = false;
+
+							try {
+								const bytes = await fetchPartWithRetry(
+									part,
+									received => {
+										const frac = part.s > 0 ? Math.min(1, received / part.s) : 0;
+										partWireProgress[idx] = frac * part.w;
+										renderProgress();
+									},
+									attempt => {
+										if (!partRetried) {
+											partRetried = true;
+											activeRetries++;
+										}
+										failureStreak++;
+										if (failureStreak >= 2 && concurrency > 2) concurrency = 2;
+										setSubNotice(`网络微有波动，正在自动续传片段（第 ${attempt} 次重试）…`);
+									},
+									() => Boolean(firstError)
+								);
+								if (partRetried) {
+									activeRetries = Math.max(0, activeRetries - 1);
+								}
+								failureStreak = 0;
+								partWireProgress[idx] = part.w;
+								stats.fetchedParts++;
+								renderProgress();
+								if (activeRetries === 0 && loadingSub.textContent.includes('重试')) {
+									setSubNotice('');
+								}
+
+								// 写入 Cache API 持久化，成功落盘后无需常驻 JS 堆以压低内存峰值
+								let persisted = false;
+								if (cache && plan.v !== 'single') {
+									try {
+										await cache.put(
+											cacheKeyFor(part.u),
+											new Response(bytes, {
+												status: 200,
+												headers: {
+													'content-type': 'application/octet-stream',
+													'x-liminal-size': String(bytes.byteLength),
+												},
+											})
+										);
+										persisted = true;
+									} catch {
+										persisted = false;
+									}
+								}
+								if (!persisted) {
+									memStore.set(part.u, bytes);
+								}
+							} catch (err) {
+								if (!firstError) firstError = err;
+								return;
+							}
+						}
+					} finally {
+						activeWorkers--;
+					}
+				}
+
+				const workerCount = Math.min(concurrency, pendingIndices.length);
+				await Promise.all(Array.from({ length: workerCount }, (_, id) => worker(id)));
+				if (firstError) {
+					const doneCount = stats.cachedParts + stats.fetchedParts;
+					firstError.completedPct = Math.floor((doneCount / Math.max(1, allParts.length)) * 100);
+					throw firstError;
+				}
+				return { allCached: false, completedRatio: 1 };
+			}
+
+			function matchesWasmRequest(input, wasmName) {
+				const rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
+				if (!rawUrl) return false;
+				try {
+					const u = new URL(rawUrl, location.href);
+					return u.pathname.endsWith(`/${wasmName}`) || u.pathname === wasmName;
+				} catch {
+					return rawUrl === wasmName || rawUrl.endsWith(`/${wasmName}`);
+				}
+			}
+
+			async function initAndStartEngine(plan, cache, allCached) {
 				preparing = true;
-				loading.textContent = '即将抵达一号月台，正在准备光影';
+				loading.textContent = allCached
+					? '已从本地缓存快速载入，正在点亮车站光影'
+					: '即将抵达一号月台，正在准备光影';
+				setSubNotice('');
 				progressTrack.classList.add('is-indeterminate');
 				progressTrack.removeAttribute('aria-valuenow');
 				percent.textContent = '';
-				return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-			}).then(() => engine.start({args: ['--main-pack', pack, ...config.args]}))
-				.catch(error => fail('车站加载失败，请重新加载。', error));
-		}
+				await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+				const initStartAt = performance.now();
+				const exe = GODOT_CONFIG.executable || 'index';
+				const wasmName = `${exe}.wasm`;
+				const pack = GODOT_CONFIG.mainPack || `${exe}.pck`;
+
+				// 捕获 Godot 模板内部未转发 reject 的异步初始化异常（如 WebAssembly 实例化错误），杜绝静默卡死
+				bootRejectionHandler = event => {
+					if (bootSettled) return;
+					event.preventDefault?.();
+					fail('车站引擎初始化失败，请重新加载。', event.reason || event, 'reload');
+				};
+				window.addEventListener('unhandledrejection', bootRejectionHandler);
+
+				softTimer = setTimeout(() => {
+					if (!bootSettled && notice.hidden) {
+						setSubNotice('首次进入正在编译 WebGL 光影着色器，请稍候片刻…');
+					}
+				}, BOOT_SOFT_NOTICE_MS);
+				hardTimer = setTimeout(() => {
+					if (!bootSettled && notice.hidden) {
+						fail('场景光影准备超时，请重新加载。', new Error('Engine warmup timeout'), 'reload');
+					}
+				}, BOOT_HARD_TIMEOUT_MS);
+
+				const engine = new Engine({
+					...GODOT_CONFIG,
+					canvas,
+					focusCanvas: false,
+					onExit() {
+						if (!bootSettled) {
+							fail('车站引擎意外退出，请重新加载。', null, 'reload');
+						} else {
+							fail('车站已停止运行，请重新加载。', null, 'reload');
+						}
+					},
+				});
+
+				// 1. 先组装并初始化 WASM，完成后立即释放 JS 堆中的 38 MB 原始字节再组装 PCK，大幅降低内存峰值
+				let wasmBytes = await assembleGroup(plan.wasm, cache);
+				const originalFetch = window.fetch.bind(window);
+				window.fetch = function(input, init) {
+					if (wasmBytes && matchesWasmRequest(input, wasmName)) {
+						return Promise.resolve(new Response(wasmBytes, {
+							status: 200,
+							headers: {
+								'content-type': 'application/wasm',
+								'content-length': String(wasmBytes.byteLength),
+							},
+						}));
+					}
+					return originalFetch(input, init);
+				};
+				try {
+					await engine.init(exe);
+				} finally {
+					window.fetch = originalFetch;
+					wasmBytes = null;
+				}
+
+				// 2. 组装 PCK 并直接写入内存文件系统（不触发 Godot 内置不稳定的网络拉取）
+				let pckBytes = await assembleGroup(plan.pck, cache);
+				const exactBuffer = (pckBytes.byteOffset === 0 && pckBytes.byteLength === pckBytes.buffer.byteLength)
+					? pckBytes.buffer
+					: pckBytes.slice().buffer;
+				pckBytes = null;
+				await engine.preloadFile(exactBuffer, pack);
+				stats.initMs = Math.round(performance.now() - initStartAt);
+				await engine.start({ args: ['--main-pack', pack, ...GODOT_CONFIG.args] });
+			}
+
+			async function bootStation() {
+				const loaderOk = await ensureGodotLoader();
+				const missing = !loaderOk
+					? ['Godot loader unavailable']
+					: Engine.getMissingFeatures({ threads: GODOT_THREADS_ENABLED });
+				if (missing.length) {
+					const message = !loaderOk
+						? '车站加载脚本未能下载，请检查网络后重试。'
+						: '当前浏览器无法运行车站，请确认已启用 WebGL 2。';
+					fail(message, missing.join('\n'), loaderOk ? 'reload' : 'resume');
+					return;
+				}
+
+				await waitForPosterFirstPaint(550);
+
+				const plan = buildPlan();
+				const cache = await openAssetCache();
+				const dlStartAt = performance.now();
+				let dlResult;
+				try {
+					dlResult = await downloadAllParts(plan, cache);
+				} catch (error) {
+					if (error && (error.httpStatus === 404 || error.httpStatus === 410)) {
+						fail('车站版本已更新，请点击重新加载获取最新版本。', error, 'reload');
+						return;
+					}
+					const pct = error && typeof error.completedPct === 'number' ? error.completedPct : 0;
+					const hint = navigator.onLine === false
+						? '当前网络已断开，恢复网络后点击继续加载即可断点续传。'
+						: (pct > 0
+							? `网络连接波动（已缓存 ${pct}% 资源），点击继续加载即可断点续传。`
+							: '车站资源下载中断，请点击继续加载重试。');
+					fail(hint, error, 'resume');
+					return;
+				}
+				stats.downloadMs = Math.round(performance.now() - dlStartAt);
+
+				try {
+					await initAndStartEngine(plan, cache, dlResult.allCached);
+				} catch (error) {
+					fail('车站引擎启动失败，请重新加载。', error, 'reload');
+				}
+			}
+
+			bootStation();
+		});
 	</script>
 </body>
 </html>
