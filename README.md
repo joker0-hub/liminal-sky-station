@@ -4,10 +4,10 @@
 
 **A World Between Dreams · 基于 Godot 4.7.2 与 Blender 构建的实时云端铁道车站**
 
-[![Live Demo](https://img.shields.io/badge/在线体验-进入天空车站-d9b17a?style=for-the-badge&logo=googlechrome&logoColor=101e33)](https://joker0-hub.github.io/liminal-sky-station/)
-[![Godot 4.7.2](https://img.shields.io/badge/Godot-4.7.2-478cbf?style=for-the-badge&logo=godotengine&logoColor=white)](https://godotengine.org/)
-[![Renderer](https://img.shields.io/badge/Renderer-Forward%2B%20%7C%20WebGL%202-1e3552?style=for-the-badge)](#技术架构与网页优化)
-[![OpenVDB](https://img.shields.io/badge/Volumetric%20Clouds-OpenVDB-2f4b6e?style=for-the-badge)](#场景来源与重新导入)
+[![Live Demo](https://img.shields.io/badge/在线体验-进入天空车站-d9b17a?style=flat-square&logo=googlechrome&logoColor=f0cb98)](https://joker0-hub.github.io/liminal-sky-station/)
+[![Godot 4.7.2](https://img.shields.io/badge/Godot-4.7.2-478cbf?style=flat-square&logo=godotengine&logoColor=white)](https://godotengine.org/)
+[![Renderer](https://img.shields.io/badge/Renderer-Forward%2B%20%7C%20WebGL%202-1e3552?style=flat-square)](#技术架构与网页优化)
+[![OpenVDB](https://img.shields.io/badge/Clouds-OpenVDB-2f4b6e?style=flat-square)](#场景来源与重新导入)
 
 <br>
 
