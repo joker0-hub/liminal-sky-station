@@ -2,3 +2,8 @@
 *.tmp
 *.log
 tools/__pycache__/
+assets/audio_sources/*.ogg
+assets/audio_sources/*.mp3
+assets/audio_sources/*.wav
+assets/audio_sources/*.opus
+

@@ -186,9 +186,11 @@ func enter_station() -> void:
 	if not opening_active:
 		return
 	opening_active = false
-	# 借由用户点击「进入车站」的手势上下文立刻激活 Web Audio 空间声景
+	# 借由用户点击「进入车站」的手势上下文立刻激活 Web Audio 空间声景，并播放穿云过场气流声
 	if is_instance_valid(soundscape):
 		soundscape.activate()
+		if DisplayServer.get_name() != "headless":
+			soundscape.play_entrance_whoosh()
 	# 无头模式直接跳过过场进入月台
 	if DisplayServer.get_name() == "headless":
 		hud.show_opening(false)
@@ -507,7 +509,10 @@ func run_train_cycle() -> void:
 		return
 	train_in_motion = true
 	await _set_doors(false)
-	_notice("列车驶离月台")
+	_notice("列车鸣笛，缓缓驶离月台")
+	if is_instance_valid(soundscape):
+		soundscape.play_departure_chime()
+	await get_tree().create_timer(0.35).timeout
 	var departure := create_tween()
 	departure.tween_property(train, "position:x", WEST_APPROACH_X, 6.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	departure.tween_interval(0.7)
@@ -553,12 +558,14 @@ func _process(delta: float) -> void:
 		if reflection:
 			reflection.needs_refresh = true
 	if is_instance_valid(soundscape):
+		if is_instance_valid(atmosphere):
+			soundscape.set_atmosphere_weights(atmosphere.dusk_blend, atmosphere.night_blend)
 		var dt_safe := maxf(delta, 0.001)
 		var delta_x := absf(train.position.x - last_train_audio_x)
 		last_train_audio_x = train.position.x
-		# 过滤瞬移复位帧，仅把连续平滑行驶速度送入铁轨低鸣调制
+		# 过滤瞬移复位帧，仅把连续平滑行驶速度与主相机方位送入铁轨低鸣空间调制
 		var train_speed := (delta_x / dt_safe) if delta_x < 5.0 else 0.0
-		soundscape.update_train_motion(train.position.x, train_speed, train_in_motion and train_speed > 0.08, delta)
+		soundscape.update_train_motion(train.position.x, train_speed, train_in_motion and train_speed > 0.08, delta, get_viewport().get_camera_3d())
 		soundscape.update_spatial_mix(walker.walking, walker.global_position, active_view, delta)
 		if hud:
 			hud.set_sound_level(soundscape.get_visualizer_level())

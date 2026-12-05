@@ -1,15 +1,18 @@
 extends Node
 
-## 天空车站声音叙事与空间声景管理器。
-## 负责音频总线路由、站台/车厢空间低通滤波与混音过渡、列车/车门/报时事件音效。
+## 天空车站声音叙事与空间声景管理器（丝绒柔和治愈版）。
+## 负责多总线暖色温滤波与母带限幅、四机位/室内外声场过渡、三时段声景联动、
+## 列车空间方位平移、入站穿云轻风过渡以及极克制的站台暖音风铃点缀。
 
 const BUS_WIND := &"StationWind"
 const BUS_CABIN := &"StationCabin"
 const BUS_BGM := &"StationBgm"
+const BUS_RAIL := &"StationRail"
 const BUS_SFX := &"StationSfx"
 
-const WIND_STREAM := preload("res://assets/reference/station-wind.mp3")
+const WIND_STREAM := preload("res://assets/audio/sky_wind_loop.ogg")
 const CHIME_ARRIVAL := preload("res://assets/audio/chime_arrival.wav")
+const CHIME_DEPARTURE := preload("res://assets/audio/chime_departure.wav")
 const RAIL_RUMBLE := preload("res://assets/audio/rail_rumble_loop.wav")
 const AIR_BRAKE := preload("res://assets/audio/air_brake.wav")
 const DOOR_DEPLOY := preload("res://assets/audio/door_deploy.wav")
@@ -17,11 +20,18 @@ const DOOR_RETRACT := preload("res://assets/audio/door_retract.wav")
 const CLOCK_HOUR := preload("res://assets/audio/clock_chime_hour.wav")
 const CLOCK_HALF := preload("res://assets/audio/clock_chime_half.wav")
 const CABIN_AMBIENCE := preload("res://assets/audio/cabin_ambience_loop.wav")
-const CABIN_BGM := preload("res://assets/audio/cabin_bgm_loop.wav")
+const CABIN_BGM := preload("res://assets/audio/cabin_bgm_loop.ogg")
+const AMBIENT_WIND_CHIME := preload("res://assets/audio/ambient_wind_chime.wav")
+const WHOOSH_ENTRANCE := preload("res://assets/audio/whoosh_entrance.wav")
 
-# 户外风声默认滤去刺耳高频风噪，保持柔和空灵；进入车厢后进一步低通模拟隔窗微风
-const WIND_OUTDOOR_CUTOFF := 2300.0
-const WIND_INDOOR_CUTOFF := 420.0
+# 全域暖色温低通上限：彻底避免高频风噪刺耳，保持丝绒般柔和空灵
+const WIND_PLATFORM_CUTOFF := 640.0
+const WIND_OPEN_SKY_CUTOFF := 920.0
+const WIND_INDOOR_CUTOFF := 240.0
+const BGM_INDOOR_CUTOFF := 12000.0
+const BGM_PLATFORM_CUTOFF := 4000.0
+const BGM_OPEN_SKY_CUTOFF := 2500.0
+const SFX_WARM_CUTOFF := 2200.0
 const SILENT_DB := -80.0
 
 var active := false
@@ -31,22 +41,38 @@ var bgm_enabled := true
 
 var interior_mix := 0.0
 var target_interior := 0.0
+var open_sky_mix := 0.0
+var viaduct_mix := 0.0
+var dusk_blend := 0.0
+var night_blend := 0.0
+
 var master_fade := 0.0
 var train_rumble_gain := 0.0
+var train_pan := 0.0
 var event_pulse := 0.0
+var gust_clock := 0.0
+var micro_event_timer := 26.0
 
 var wind_lowpass: AudioEffectLowPassFilter
+var bgm_lowpass: AudioEffectLowPassFilter
+var rail_lowpass: AudioEffectLowPassFilter
+var rail_panner: AudioEffectPanner
+var sfx_lowpass: AudioEffectLowPassFilter
+
 var wind_player: AudioStreamPlayer
 var cabin_ambience_player: AudioStreamPlayer
 var bgm_player: AudioStreamPlayer
 var rail_rumble_player: AudioStreamPlayer
 var chime_player: AudioStreamPlayer
+var departure_player: AudioStreamPlayer
 var brake_player: AudioStreamPlayer
 var door_player: AudioStreamPlayer
 var clock_player: AudioStreamPlayer
+var whoosh_player: AudioStreamPlayer
+var micro_event_player: AudioStreamPlayer
 
 
-## 初始化音频总线并启动核心环境声层（仅在非无头/非截屏模式下激活）。
+## 初始化音频总线与母带保护并启动核心环境声层（仅在非无头/非截屏模式下激活）。
 func activate() -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.unlockStationAudio && window.unlockStationAudio()")
@@ -56,6 +82,7 @@ func activate() -> void:
 		return
 	active = true
 	master_fade = 0.0 if muted else 1.0
+	micro_event_timer = randf_range(24.0, 40.0)
 	_setup_buses()
 	_build_players()
 	_start_loops()
@@ -63,22 +90,46 @@ func activate() -> void:
 
 
 func _setup_buses() -> void:
-	var wind_idx := _ensure_bus(BUS_WIND)
-	wind_lowpass = null
-	for i in AudioServer.get_bus_effect_count(wind_idx):
-		var eff := AudioServer.get_bus_effect(wind_idx, i)
-		if eff is AudioEffectLowPassFilter:
-			wind_lowpass = eff
+	# Master 总线挂载柔和限幅器，保证任何多事件叠加都平滑不削波
+	var has_limiter := false
+	for i in AudioServer.get_bus_effect_count(0):
+		if AudioServer.get_bus_effect(0, i) is AudioEffectLimiter:
+			has_limiter = true
 			break
-	if wind_lowpass == null:
-		wind_lowpass = AudioEffectLowPassFilter.new()
-		wind_lowpass.cutoff_hz = WIND_OUTDOOR_CUTOFF
-		wind_lowpass.resonance = 0.25
-		AudioServer.add_bus_effect(wind_idx, wind_lowpass)
+	if not has_limiter:
+		var limiter := AudioEffectLimiter.new()
+		limiter.ceiling_db = -1.5
+		limiter.threshold_db = -4.0
+		AudioServer.add_bus_effect(0, limiter)
 
+	# 1. 高空丝绒风声总线（严格限制在中低频柔和区）
+	var wind_idx := _ensure_bus(BUS_WIND)
+	wind_lowpass = _ensure_lowpass(wind_idx, WIND_PLATFORM_CUTOFF, 0.16)
+
+	# 2. 车厢温暖底噪总线
 	_ensure_bus(BUS_CABIN)
-	_ensure_bus(BUS_BGM)
-	_ensure_bus(BUS_SFX)
+
+	# 3. 真人原声钢琴 BGM 总线（随空间与时段微调温润包裹度）
+	var bgm_idx := _ensure_bus(BUS_BGM)
+	bgm_lowpass = _ensure_lowpass(bgm_idx, BGM_PLATFORM_CUTOFF, 0.15)
+
+	# 4. 列车铁轨专属总线（空间左右声像平移 + 深沉低通）
+	var rail_idx := _ensure_bus(BUS_RAIL)
+	rail_lowpass = _ensure_lowpass(rail_idx, 680.0, 0.15)
+	rail_panner = null
+	for i in AudioServer.get_bus_effect_count(rail_idx):
+		var eff := AudioServer.get_bus_effect(rail_idx, i)
+		if eff is AudioEffectPanner:
+			rail_panner = eff
+			break
+	if rail_panner == null:
+		rail_panner = AudioEffectPanner.new()
+		rail_panner.pan = 0.0
+		AudioServer.add_bus_effect(rail_idx, rail_panner)
+
+	# 5. 事件音效总线（全局暖色温低通保底，杜绝任何突兀尖锐高频）
+	var sfx_idx := _ensure_bus(BUS_SFX)
+	sfx_lowpass = _ensure_lowpass(sfx_idx, SFX_WARM_CUTOFF, 0.15)
 
 
 func _ensure_bus(bus_name: StringName) -> int:
@@ -91,11 +142,23 @@ func _ensure_bus(bus_name: StringName) -> int:
 	return idx
 
 
+func _ensure_lowpass(bus_idx: int, cutoff: float, resonance: float) -> AudioEffectLowPassFilter:
+	for i in AudioServer.get_bus_effect_count(bus_idx):
+		var eff := AudioServer.get_bus_effect(bus_idx, i)
+		if eff is AudioEffectLowPassFilter:
+			return eff
+	var lp := AudioEffectLowPassFilter.new()
+	lp.cutoff_hz = cutoff
+	lp.resonance = resonance
+	AudioServer.add_bus_effect(bus_idx, lp)
+	return lp
+
+
 func _make_player(node_name: String, bus_name: StringName, stream: AudioStream = null, initial_db := SILENT_DB) -> AudioStreamPlayer:
 	var player := AudioStreamPlayer.new()
 	player.name = node_name
 	player.bus = bus_name
-	# 强制使用 Stream 播放管线，确保 Web AudioWorklet 完整支持 AudioEffectLowPassFilter 与 QOA 循环混音
+	# 强制使用 Stream 播放管线，确保 Web AudioWorklet 完整支持总线滤波器与长音轨循环
 	player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	player.volume_db = initial_db
 	if stream != null:
@@ -105,16 +168,24 @@ func _make_player(node_name: String, bus_name: StringName, stream: AudioStream =
 
 
 func _build_players() -> void:
-	var wind_stream := WIND_STREAM.duplicate() as AudioStreamMP3
+	var wind_stream := WIND_STREAM.duplicate() as AudioStreamOggVorbis
 	wind_stream.loop = true
-	wind_player = _make_player("WindAmbience", BUS_WIND, wind_stream, -26.0)
+	wind_player = _make_player("WindAmbience", BUS_WIND, wind_stream, -28.0)
+
 	cabin_ambience_player = _make_player("CabinAmbience", BUS_CABIN, CABIN_AMBIENCE, SILENT_DB)
-	bgm_player = _make_player("CabinBgm", BUS_BGM, CABIN_BGM, -23.5)
-	rail_rumble_player = _make_player("RailRumble", BUS_SFX, RAIL_RUMBLE, SILENT_DB)
-	chime_player = _make_player("ArrivalChime", BUS_SFX, CHIME_ARRIVAL, -13.0)
-	brake_player = _make_player("AirBrake", BUS_SFX, AIR_BRAKE, -9.5)
-	door_player = _make_player("DoorMotion", BUS_SFX, DOOR_DEPLOY, -15.5)
-	clock_player = _make_player("ClockTower", BUS_SFX, CLOCK_HOUR, -14.5)
+
+	var bgm_stream := CABIN_BGM.duplicate() as AudioStreamOggVorbis
+	bgm_stream.loop = true
+	bgm_player = _make_player("CabinBgm", BUS_BGM, bgm_stream, -17.5)
+
+	rail_rumble_player = _make_player("RailRumble", BUS_RAIL, RAIL_RUMBLE, SILENT_DB)
+	chime_player = _make_player("ArrivalChime", BUS_SFX, CHIME_ARRIVAL, -16.5)
+	departure_player = _make_player("DepartureChime", BUS_SFX, CHIME_DEPARTURE, -17.0)
+	brake_player = _make_player("AirBrake", BUS_SFX, AIR_BRAKE, -17.5)
+	door_player = _make_player("DoorMotion", BUS_SFX, DOOR_DEPLOY, -18.5)
+	clock_player = _make_player("ClockTower", BUS_SFX, CLOCK_HOUR, -16.5)
+	whoosh_player = _make_player("EntranceWhoosh", BUS_SFX, WHOOSH_ENTRANCE, -19.5)
+	micro_event_player = _make_player("AmbientMicroEvent", BUS_SFX, AMBIENT_WIND_CHIME, -27.5)
 
 
 func _start_loops() -> void:
@@ -124,95 +195,196 @@ func _start_loops() -> void:
 	rail_rumble_player.play()
 
 
-## 每帧依据听者所处空间（站台 / 踏梯 / 车厢）与静音开关平滑更新声场混音。
+## 同步天空三时段权重（晴昼 / 暮光 / 蓝调星夜），平滑调节声场温暖度与静谧感。
+func set_atmosphere_weights(dusk: float, night: float) -> void:
+	dusk_blend = clampf(dusk, 0.0, 1.0)
+	night_blend = clampf(night, 0.0, 1.0)
+
+
+## 每帧依据听者所处空间（月台 / 云海 / 桥拱 / 车厢）、时段与静音开关平滑更新柔和混音。
 func update_spatial_mix(walker_walking: bool, walker_pos: Vector3, active_view: int, delta: float) -> void:
 	if not active:
 		return
 	var dt := minf(delta, 0.05)
+	gust_clock += dt
 
+	var target_open_sky := 0.0
+	var target_viaduct := 0.0
 	if walker_walking:
 		# 站台在 z <= 3.50，踏梯过渡在 3.50 ~ 4.42，车厢内部在 z >= 4.42
 		target_interior = clampf(inverse_lerp(3.50, 4.42, walker_pos.z), 0.0, 1.0)
 	else:
 		target_interior = 1.0 if active_view == 3 else 0.0
+		if active_view == 1:
+			target_open_sky = 1.0
+		elif active_view == 2:
+			target_open_sky = 0.65
+			target_viaduct = 1.0
 
-	var mix_alpha := 1.0 - exp(-4.8 * dt)
+	var mix_alpha := 1.0 - exp(-3.8 * dt)
 	interior_mix = lerpf(interior_mix, target_interior, mix_alpha)
+	open_sky_mix = lerpf(open_sky_mix, target_open_sky, mix_alpha)
+	viaduct_mix = lerpf(viaduct_mix, target_viaduct, mix_alpha)
 
 	var target_master := 0.0 if muted else 1.0
-	master_fade = lerpf(master_fade, target_master, 1.0 - exp(-7.5 * dt))
-	event_pulse = maxf(0.0, event_pulse - dt * 0.55)
+	master_fade = lerpf(master_fade, target_master, 1.0 - exp(-6.5 * dt))
+	event_pulse = maxf(0.0, event_pulse - dt * 0.45)
 
-	# 1. 高空风声：克制轻柔不嘈杂，进入车厢后低通至 420Hz 并进一步压低
+	# 极慢速丝绒呼吸起伏（让微风如潮汐般轻柔流动，无突兀风啸）
+	var gust_wave := 0.60 * sin(gust_clock * 0.14) + 0.40 * sin(gust_clock * 0.27 + 1.3)
+	var gust_gain_mod := 1.0 + 0.12 * gust_wave
+	var gust_freq_mod := 1.0 + 0.10 * gust_wave
+
+	# 三时段温润色彩（晴昼舒展清澈 / 暮光暖融松弛 / 星夜深沉私密）
+	var time_wind_cutoff_scale := 1.0 - 0.14 * dusk_blend - 0.30 * night_blend
+	var time_wind_gain_scale := 1.0 - 0.08 * dusk_blend - 0.20 * night_blend
+	var time_bgm_gain_scale := 1.0 + 0.06 * dusk_blend + 0.10 * night_blend
+	var time_bgm_cutoff_scale := 1.0 - 0.10 * dusk_blend - 0.22 * night_blend
+
+	# 1. 高空丝绒微风：极克制柔和，绝不产生高频沙沙噪感
 	if wind_lowpass:
-		var log_cutoff := lerpf(log(WIND_OUTDOOR_CUTOFF), log(WIND_INDOOR_CUTOFF), interior_mix)
-		wind_lowpass.cutoff_hz = exp(log_cutoff)
-	var wind_gain := (lerpf(0.056, 0.016, interior_mix) if ambience_enabled else 0.0) * master_fade
+		var outdoor_cutoff := lerpf(WIND_PLATFORM_CUTOFF, WIND_OPEN_SKY_CUTOFF, open_sky_mix)
+		outdoor_cutoff *= time_wind_cutoff_scale * gust_freq_mod
+		var log_cutoff := lerpf(log(maxf(outdoor_cutoff, 280.0)), log(WIND_INDOOR_CUTOFF), interior_mix)
+		wind_lowpass.cutoff_hz = clampf(exp(log_cutoff), 200.0, 1050.0)
+
+	var outdoor_wind_gain := lerpf(0.044, 0.064, open_sky_mix) * time_wind_gain_scale * gust_gain_mod
+	var wind_gain := (lerpf(outdoor_wind_gain, 0.011, interior_mix) if ambience_enabled else 0.0) * master_fade
 	wind_player.volume_db = _gain_to_db(wind_gain)
 
-	# 2. 车厢温暖底噪：仅在踏入车厢或切入车厢机位后轻柔浮现
-	var cabin_gain := (lerpf(0.0, 0.064, smoothstep(0.15, 0.95, interior_mix)) if ambience_enabled else 0.0) * master_fade
+	# 2. 车厢温暖木质底噪：踏入车厢后轻柔包裹
+	var cabin_gain := (lerpf(0.0, 0.048, smoothstep(0.14, 0.94, interior_mix)) if ambience_enabled else 0.0) * master_fade
 	cabin_ambience_player.volume_db = _gain_to_db(cabin_gain)
 
-	# 3. 梦境钢琴 / 八音盒氛围音乐：站台轻盈飘散，步入车厢后温和浮现
-	var bgm_gain := (lerpf(0.068, 0.148, smoothstep(0.05, 0.95, interior_mix)) if bgm_enabled else 0.0) * master_fade
+	# 3. 真人原声萨蒂钢琴 BGM：作为温柔的氛围主角，车厢内最饱满亲密、月台轻柔飘散
+	if bgm_lowpass:
+		var outdoor_bgm_cut := lerpf(BGM_PLATFORM_CUTOFF, BGM_OPEN_SKY_CUTOFF, open_sky_mix)
+		var target_bgm_cut := lerpf(outdoor_bgm_cut, BGM_INDOOR_CUTOFF, smoothstep(0.1, 0.9, interior_mix))
+		bgm_lowpass.cutoff_hz = clampf(target_bgm_cut * time_bgm_cutoff_scale, 1800.0, 12500.0)
+
+	var outdoor_bgm_gain := lerpf(0.145, 0.105, open_sky_mix)
+	var bgm_gain := (lerpf(outdoor_bgm_gain, 0.235, smoothstep(0.05, 0.95, interior_mix)) if bgm_enabled else 0.0) * time_bgm_gain_scale * master_fade
 	bgm_player.volume_db = _gain_to_db(bgm_gain)
 
+	# 4. 极克制的站台暖音风铃点缀（仅在室外静谧片刻轻拂一缕微光）
+	_tick_micro_events(dt)
 
-## 联动列车位置与速度，实时调制由远及近的铁轨低鸣音量与音高。
-func update_train_motion(train_x: float, speed_mps: float, moving: bool, delta: float) -> void:
+
+func _tick_micro_events(dt: float) -> void:
+	if muted or not ambience_enabled:
+		return
+	if interior_mix > 0.55 or event_pulse > 0.35 or train_rumble_gain > 0.03:
+		return
+	if micro_event_player.playing:
+		return
+
+	micro_event_timer -= dt
+	if micro_event_timer > 0.0:
+		return
+
+	micro_event_player.stream = AMBIENT_WIND_CHIME
+	var base_db := lerpf(-27.0, -30.0, open_sky_mix) - 1.5 * night_blend
+	micro_event_player.volume_db = base_db - interior_mix * 6.0
+	micro_event_player.pitch_scale = randf_range(0.98, 1.02)
+	micro_event_player.play()
+	event_pulse = maxf(event_pulse, 0.16)
+	micro_event_timer = randf_range(28.0, 48.0)
+
+
+## 联动列车位置、速度与主相机方位，柔和调制深沉铁轨低鸣与左右声像。
+func update_train_motion(train_x: float, speed_mps: float, moving: bool, delta: float, camera: Camera3D = null) -> void:
 	if not active or not is_instance_valid(rail_rumble_player):
 		return
 	var dt := minf(delta, 0.05)
 	var target_gain := 0.0
+	var target_pan := 0.0
+
 	if moving and not muted and ambience_enabled:
-		var proximity := clampf(1.0 - absf(train_x) / 54.0, 0.14, 1.0)
+		var proximity := clampf(1.0 - absf(train_x) / 56.0, 0.14, 1.0)
 		var speed_factor := clampf(speed_mps / 8.5, 0.0, 1.0)
-		var space_scale := lerpf(1.0, 0.78, interior_mix)
-		target_gain = 0.135 * proximity * pow(speed_factor, 0.75) * space_scale
-		rail_rumble_player.pitch_scale = lerpf(0.76, 1.06, speed_factor)
-	train_rumble_gain = lerpf(train_rumble_gain, target_gain, 1.0 - exp(-6.5 * dt))
+		var space_scale := lerpf(1.0, 0.68, interior_mix) * lerpf(1.0, 1.18, viaduct_mix)
+		target_gain = 0.085 * proximity * pow(speed_factor, 0.78) * space_scale
+		rail_rumble_player.pitch_scale = lerpf(0.82, 1.02, speed_factor)
+
+		if interior_mix < 0.85 and camera != null and is_instance_valid(camera) and camera.is_inside_tree():
+			var train_world := Vector3(train_x, 12.2, 5.2)
+			var to_train := train_world - camera.global_position
+			var horiz := Vector3(to_train.x, 0.0, to_train.z)
+			if horiz.length_squared() > 0.25:
+				var right := camera.global_basis.x
+				var right_horiz := Vector3(right.x, 0.0, right.z).normalized()
+				var side := right_horiz.dot(horiz.normalized())
+				target_pan = clampf(side * 0.58 * (1.0 - interior_mix), -0.58, 0.58)
+
+	train_rumble_gain = lerpf(train_rumble_gain, target_gain, 1.0 - exp(-5.0 * dt))
+	train_pan = lerpf(train_pan, target_pan, 1.0 - exp(-4.5 * dt))
 	rail_rumble_player.volume_db = _gain_to_db(train_rumble_gain * master_fade)
 
+	if rail_panner:
+		rail_panner.pan = train_pan
+	if rail_lowpass:
+		var rail_cut := lerpf(620.0, 320.0, interior_mix)
+		rail_lowpass.cutoff_hz = lerpf(rail_cut, 520.0, viaduct_mix * 0.5)
 
-## 播放列车进站前的三音阶站台钟琴。
+
+## 播放入站穿云过场的柔和暖云轻风。
+func play_entrance_whoosh() -> void:
+	if not active or muted or not ambience_enabled:
+		return
+	whoosh_player.volume_db = -19.5
+	whoosh_player.pitch_scale = 1.0
+	whoosh_player.play()
+	event_pulse = maxf(event_pulse, 0.55)
+
+
+## 播放温润毛毡钟琴进站提示。
 func play_arrival_chime() -> void:
 	if not active or muted:
 		return
-	chime_player.volume_db = lerpf(-13.0, -17.5, interior_mix)
+	chime_player.volume_db = lerpf(-16.5, -20.5, interior_mix) - open_sky_mix * 2.5
 	chime_player.play()
-	event_pulse = maxf(event_pulse, 0.85)
+	event_pulse = maxf(event_pulse, 0.72)
 
 
-## 播放列车停稳时的气刹泄压声。
+## 播放柔和发车二音与遥远云端暖笛。
+func play_departure_chime() -> void:
+	if not active or muted:
+		return
+	departure_player.volume_db = lerpf(-17.0, -20.5, interior_mix) - open_sky_mix * 2.0
+	departure_player.pitch_scale = randf_range(0.99, 1.01)
+	departure_player.play()
+	event_pulse = maxf(event_pulse, 0.68)
+
+
+## 播放柔和克制的气刹泄压叹息。
 func play_air_brake() -> void:
 	if not active or muted or not ambience_enabled:
 		return
-	brake_player.volume_db = lerpf(-9.5, -14.0, interior_mix)
-	brake_player.pitch_scale = randf_range(0.97, 1.03)
+	brake_player.volume_db = lerpf(-17.5, -21.5, interior_mix) - open_sky_mix * 2.8
+	brake_player.pitch_scale = randf_range(0.98, 1.02)
 	brake_player.play()
-	event_pulse = maxf(event_pulse, 0.78)
+	event_pulse = maxf(event_pulse, 0.58)
 
 
-## 播放贴合机械动画节奏的开关门与折梯展开/收起音效。
+## 播放温润阻尼开关门与折梯展开/收起音效。
 func play_door_motion(opening: bool) -> void:
 	if not active or muted:
 		return
 	door_player.stream = DOOR_DEPLOY if opening else DOOR_RETRACT
-	door_player.volume_db = lerpf(-15.5, -18.5, interior_mix)
-	door_player.pitch_scale = 1.0
+	door_player.volume_db = lerpf(-18.5, -21.0, interior_mix) - open_sky_mix * 3.0
+	door_player.pitch_scale = randf_range(0.99, 1.01)
 	door_player.play()
-	event_pulse = maxf(event_pulse, 0.65)
+	event_pulse = maxf(event_pulse, 0.50)
 
 
-## 联动车站大挂钟播放整点或半点的远方钟塔鸣响。
+## 联动车站大挂钟播放浑厚悠远的远方高山钟塔鸣响。
 func play_clock_chime(is_half: bool) -> void:
 	if not active or muted:
 		return
 	clock_player.stream = CLOCK_HALF if is_half else CLOCK_HOUR
-	clock_player.volume_db = lerpf(-14.5, -19.5, interior_mix)
+	clock_player.volume_db = lerpf(-16.5, -21.0, interior_mix) + open_sky_mix * 0.8
 	clock_player.play()
-	event_pulse = maxf(event_pulse, 0.90)
+	event_pulse = maxf(event_pulse, 0.76)
 
 
 func toggle_mute() -> bool:
@@ -246,11 +418,11 @@ func get_visualizer_level() -> float:
 		return 0.0
 	var base_level := 0.0
 	if ambience_enabled:
-		base_level += lerpf(0.38, 0.30, interior_mix)
+		base_level += lerpf(0.32, 0.24, interior_mix) + open_sky_mix * 0.06
 	if bgm_enabled:
-		base_level += lerpf(0.18, 0.44, interior_mix)
-	base_level += clampf(train_rumble_gain * 1.4, 0.0, 0.35)
-	base_level += event_pulse * 0.32
+		base_level += lerpf(0.28, 0.50, interior_mix)
+	base_level += clampf(train_rumble_gain * 1.8, 0.0, 0.28)
+	base_level += event_pulse * 0.26
 	return clampf(base_level * master_fade, 0.0, 1.0)
 
 
