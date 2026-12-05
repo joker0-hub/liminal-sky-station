@@ -453,9 +453,22 @@ for (const filePath of process.argv.slice(2)) {
     // 焊接所有属性完全一致的冗余顶点，不破坏硬边法线或 UV 接缝
     await document.transform(weld({ tolerance: 0.0001 }));
 
+    // 保护桥拱穿孔连续腹板与桥墩拱脚承座（已去重共享且修复平坦法线，防止简化撕裂表面纹理与反射）
+    const protectedBridgeMeshes = new Set();
+    if (isStation) {
+        for (const node of document.getRoot().listNodes()) {
+            const n = node.getName();
+            if (n.includes('穿孔连续腹板') || n.includes('拱脚承座')) {
+                const m = node.getMesh();
+                if (m) protectedBridgeMeshes.add(m);
+            }
+        }
+    }
+
     let original = 0;
     let simplified = 0;
     for (const mesh of document.getRoot().listMeshes()) {
+        if (protectedBridgeMeshes.has(mesh)) continue;
         for (const primitive of mesh.listPrimitives()) {
             const count = primitive.getIndices()?.getCount() ?? 0;
             if (primitive.getMode() !== Primitive.Mode.TRIANGLES || count < 6000) continue;
