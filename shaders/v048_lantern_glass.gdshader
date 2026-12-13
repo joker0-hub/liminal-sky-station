@@ -3,6 +3,7 @@ render_mode unshaded, cull_back, depth_draw_never, fog_disabled, shadows_disable
 
 uniform sampler2D sky_radiance : filter_linear_mipmap, repeat_enable;
 uniform float warmth = 0.65;
+uniform bool fine_detail = false;
 uniform bool cabin = false;
 uniform float dusk_blend = 0.0;
 uniform float night_blend = 0.0;
@@ -23,6 +24,17 @@ void fragment() {
 	ALBEDO = mix(vec3(1.0, 0.64, 0.30) * amber * warmth * glow_boost, reflection, (0.38 + 0.30 * fresnel) * mix(1.0, 0.42, night_blend));
 	ALBEDO += vec3(0.16, 0.092, 0.044) * rim * glow_boost;
 	ALPHA = 0.070 + 0.125 * fresnel + 0.065 * rim + night_blend * (cabin ? 0.10 : 0.24);
+	if (fine_detail) {
+		// Bevels and a pair of fine etched lines follow the four old panes.
+		vec2 e = min(UV, 1.0 - UV);
+		vec2 aa = max(fwidth(UV), vec2(0.001));
+		vec2 lines = (1.0 - smoothstep(vec2(0.001), aa + 0.004, abs(e - vec2(0.075, 0.072))))
+			* (1.0 - smoothstep(vec2(0.012), vec2(0.035), aa));
+		float etch = max(lines.x, lines.y) * smoothstep(0.048, 0.066, min(e.x, e.y));
+		float glint = pow(max(dot(ray, normalize(vec3(-0.65, 0.54, 0.54))), 0.0), 42.0);
+		ALBEDO += vec3(0.78, 0.61, 0.38) * (0.62 * etch + 0.54 * glint);
+		ALPHA += 0.22 * etch + 0.10 * glint;
+	}
 	if (cabin) {
 		// The bulb lights the glass edges. Keep the broad pane nearly clear.
 		vec2 edge_distance = min(UV, vec2(1.0) - UV);

@@ -80,7 +80,8 @@ static func build(target: Node3D, station: Node3D, train: Node3D) -> Dictionary:
 	_wall(interior, -12.45, 16.91, 6.85, 12.45)
 	for interval in [[-12.4, -0.05], [0.94, 15.22], [16.15, 16.95]]:
 		_wall(interior, interval[0], interval[1], 4.29, 12.45)
-	for x in [-12.35, 16.7]:
+	## The front bulkhead and the folded seat leave less room than the player capsule.
+	for x in [-12.35, 16.35]:
 		_box(interior, Vector3(x, 12.47, 5.57), Vector3(0.15, 1.5, 2.6))
 	for z in [4.67, 6.47]:
 		for interval in [[-11.25, -0.48], [3.25, 14.95]]:

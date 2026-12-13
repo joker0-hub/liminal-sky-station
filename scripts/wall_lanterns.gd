@@ -19,6 +19,7 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 	var top := _corners(upper, center_z)
 	var bulb_position := Vector3(0.0, lerpf(lower.y, upper.y, 0.47), center_z)
 	var frame := _frame(fixtures[0], bottom, top, bulb_position, cabin)
+	var inlay := _inlay(bottom, top, bulb_position, cabin)
 
 	var glass_material := ShaderMaterial.new()
 	glass_material.shader = GLASS
@@ -47,6 +48,10 @@ static func install(parent: Node3D, sky_radiance: Texture2D, cabin: bool) -> voi
 	parent.add_child(lights)
 	for fixture: MeshInstance3D in fixtures:
 		fixture.mesh = frame
+		_add_part(fixture, "Brass_Inlay", inlay, Vector3.ZERO)
+		var inlay_node := fixture.get_node("Brass_Inlay") as MeshInstance3D
+		inlay_node.visibility_range_end = 13.0
+		inlay_node.visibility_range_end_margin = 1.0
 		_add_part(fixture, "Clear_Glass_Shade", envelope, Vector3.ZERO)
 		_add_part(fixture, "Warm_Bulb", bulb_mesh, bulb_position)
 		if glow_mesh:
@@ -83,6 +88,55 @@ static func _frame(fixture: MeshInstance3D, bottom: PackedVector3Array, top: Pac
 	trim.commit(frame)
 
 	var lods := ImporterMesh.from_mesh(frame)
+	lods.generate_lods(28.0, 0.0, [])
+	return lods.get_mesh()
+
+
+## 小拱、压边、铆钉和灯座车纹沿原灯罩定位，月台、车内各共享一份网格。
+static func _inlay(bottom: PackedVector3Array, top: PackedVector3Array, bulb: Vector3, cabin: bool) -> ArrayMesh:
+	var trim := SurfaceTool.new()
+	trim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	trim.set_material(_trim_material(cabin, bulb))
+	var w := 0.021 if cabin else 0.010
+	var stud := SphereMesh.new()
+	stud.radius = w * 0.72
+	stud.height = 2.0 * stud.radius
+	stud.radial_segments = 10
+	stud.rings = 4
+	for i in 4:
+		var j := (i + 1) % 4
+		var edge := top[j] - top[i]
+		var out := (top[i] - bottom[i]).cross(edge).normalized()
+		var lift := out * w * 0.43
+		for t in [0.071, 0.93]:
+			var a := bottom[i].lerp(top[i], t) + lift
+			var b := bottom[j].lerp(top[j], t) + lift
+			_append_bead(trim, a, b, w * 0.31)
+			trim.append_from(stud, 0, Transform3D(Basis.IDENTITY, a))
+		# Two tangent quarter-arches join the upright to the top rail on each pane.
+		for end in [i, j]:
+			var side := 1.0 if end == i else -1.0
+			var start: Vector3 = top[end].lerp(bottom[end], 0.32) + lift
+			var control: Vector3 = top[end].lerp(bottom[end], 0.07) + lift
+			var finish: Vector3 = control + edge * (side * 0.30)
+			var last := start
+			for k in range(1, 10):
+				var t := k / 9.0
+				var p := start.bezier_interpolate(control, control.lerp(finish, 0.13), finish, t)
+				_append_bead(trim, last, p, w * 0.36)
+				last = p
+			trim.append_from(stud, 0, Transform3D(Basis.IDENTITY, start))
+	var origin := (bottom[0] + bottom[2]) * 0.5
+	var ring := CylinderMesh.new()
+	ring.radial_segments = 28
+	ring.rings = 0
+	for k in 4:
+		var y := (0.064 if cabin else 0.037) * (0.24 + 0.24 * k)
+		ring.height = w * (0.58 if k in [0, 3] else 0.32)
+		ring.top_radius = w * (2.91 - 0.092 * k)
+		ring.bottom_radius = ring.top_radius - 0.17 * w
+		trim.append_from(ring, 0, Transform3D(Basis.IDENTITY, origin + Vector3.UP * y))
+	var lods := ImporterMesh.from_mesh(trim.commit())
 	lods.generate_lods(28.0, 0.0, [])
 	return lods.get_mesh()
 

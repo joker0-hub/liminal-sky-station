@@ -5,6 +5,8 @@ render_mode unshaded, cull_front, depth_draw_never, depth_test_disabled, fog_dis
 #include "volume_rays.gdshaderinc"
 #include "compat_color.gdshaderinc"
 
+uniform sampler3D billow_field : filter_linear, repeat_enable;
+uniform bool fine_detail = false;
 uniform sampler3D cloud_field : filter_linear, repeat_disable;
 uniform sampler2D depth_buffer : hint_depth_texture, filter_nearest;
 uniform vec3 cloud_min;
@@ -74,13 +76,25 @@ void fragment() {
 	float drift_t = TIME * 0.022;
 	float gust_t = TIME * 0.014;
 	vec3 global_sway = vec3(sin(TIME * 0.09) * 0.008, sin(TIME * 0.065) * 0.005, cos(TIME * 0.08) * 0.007);
+	// Advection in the same frame as the VDB, with a slower upper layer.
+	vec3 billow_scale = (cloud_max - cloud_min) / vec3(24.0, 33.0, 24.0);
+	vec3 billow_wind = vec3(-9.0, 0.0, 4.0) * (TIME / 3600.0);
 	for (int step_index = 0; step_index < march_steps; step_index++) {
 		if (distance_along_ray > end || transmission < 0.009) break;
 		float edge_fade = smoothstep(0.0, 0.10, min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z)));
 		float wave_x = abs(fract(uvw.z * 1.15 + drift_t) - 0.5) * 4.0 - 1.0;
 		float wave_z = abs(fract(uvw.x * 1.05 - gust_t) - 0.5) * 4.0 - 1.0;
 		vec3 sample_uvw = uvw + (global_sway + vec3(wave_x * 0.009, (wave_x + wave_z) * 0.003, wave_z * 0.008)) * edge_fade;
+		vec2 folds = vec2(0.0);
+		if (fine_detail && uvw.y > 0.24) {
+			float crest = edge_fade * smoothstep(0.24, 0.60, uvw.y) * (1.0 - smoothstep(0.88, 1.0, uvw.y));
+			vec3 coordinates = sample_uvw * billow_scale + billow_wind;
+			folds = (textureLod(billow_field, coordinates, 0.0).rg - 0.5) * crest;
+			sample_uvw.y -= 0.143 * folds.x;
+		}
 		vec2 data = textureLod(cloud_field, sample_uvw, 0.0).rg;
+		data.r *= 1.0 + 0.28 * folds.x;
+		data.g = clamp(data.g + 0.45 * folds.y + 0.18 * folds.x, 0.0, 1.0);
 		if (data.r > 0.0) {
 			float contribution = transmission * (1.0 - exp(-data.r * absorption));
 			illumination += contribution * data.g;
@@ -95,6 +109,16 @@ void fragment() {
 	if (alpha < 0.002) discard;
 	float sky_fill = smoothstep(0.27, 0.94, elevation / alpha);
 	float tone = clamp(1.28 * illumination / alpha + 0.105 * sky_fill - 0.13, 0.0, 1.0);
+	vec3 cloud_pos = weighted_pos / alpha;
+	if (fine_detail) {
+		// Keep distant clouds quiet. Bring broken light to nearby edges only.
+		vec3 surface = (cloud_pos - cloud_min) * inverse_span + global_sway;
+		vec3 ripple = surface * billow_scale * 2.3 + 2.0 * billow_wind;
+		vec2 highlight = textureLod(billow_field, ripple, 0.0).rg - 0.5;
+		float near_field = 1.0 - smoothstep(40.0, 90.0, length(cloud_pos - origin));
+		float shade = exp(-0.022 * pow(abs(cloud_pos.z - 2.5), 2.0)) * (1.0 - smoothstep(47.0, 60.0, abs(cloud_pos.x - 4.0)));
+		tone = clamp(tone + (0.085 * highlight.y + 0.055 * highlight.x) * near_field - 0.08 * shade * (1.0 - night_blend), 0.0, 1.0);
+	}
 	vec3 color = cloud_color(tone) * (1.10 + 0.32 * tone) * brightness;
 	if (dusk) {
 		color *= mix(vec3(0.99, 0.97, 0.96), vec3(0.98, 0.86, 0.74), smoothstep(0.35, 0.92, tone));
@@ -106,7 +130,6 @@ void fragment() {
 	if (night_blend > 0.001) {
 		vec3 night_col = night_cloud_color(tone) * (0.95 + 0.30 * tone) * brightness;
 		// 车站穹顶与桥拱暖灯对贴近桥梁下方薄雾云层的柔和琥珀漫反射
-		vec3 cloud_pos = weighted_pos / alpha;
 		float dx = max(abs(cloud_pos.x - 4.0) - 46.0, 0.0);
 		float dz = abs(cloud_pos.z - 0.5);
 		float dy = max(10.5 - cloud_pos.y, 0.0);

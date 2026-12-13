@@ -4,6 +4,7 @@ render_mode cull_disabled;
 #include "v048_finish_details.gdshaderinc"
 #include "compat_color.gdshaderinc"
 
+uniform bool fine_detail = false;
 varying vec3 wood_position;
 
 void vertex() {
@@ -44,6 +45,12 @@ void fragment() {
 	float rail_distance = min(abs(wood_position.z - 5.17), abs(wood_position.z - 5.97));
 	float oil = (1.0 - smoothstep(0.038, 0.125, rail_distance)) * (0.48 + 0.52 * wander);
 	vec3 wood = worn_wood * (1.14 - 0.66 * dark_fibers - 0.46 * end_check) * (1.0 - 0.45 * oil);
+	if (fine_detail) {
+		float plate = (1.0 - smoothstep(0.088, 0.113, abs(across))) * (1.0 - smoothstep(0.110, 0.143, rail_distance));
+		float weathered_end = smoothstep(0.43, 0.58, abs(along));
+		wood *= (1.0 - 0.36 * plate) * (1.0 - 0.24 * (1.0 - smoothstep(0.008, 0.058, above)));
+		wood = mix(wood, wood * vec3(1.21, 1.24, 1.19), weathered_end * weather);
+	}
 	ALBEDO = wood;
 	ROUGHNESS = clamp(0.64 + 0.13 * latewood + 0.12 * pore - 0.20 * oil, 0.52, 0.86);
 	SPECULAR = 0.29 + 0.12 * oil;

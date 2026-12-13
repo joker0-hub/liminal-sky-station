@@ -99,7 +99,10 @@ func _process(delta: float) -> void:
 
 	var walk_y := -absf(cos(stride_phase)) * BOB_VERTICAL * bob_strength + BOB_VERTICAL * 0.5 * bob_strength
 	var walk_x := sin(stride_phase) * BOB_HORIZONTAL * bob_strength
-	var idle_y := sin(breath_elapsed * 1.75) * IDLE_BREATH * (1.0 - bob_strength * 0.7)
+	# Millimetres of idle sway can make an entire bright vault rib cross a pixel boundary.
+	# Keep the gait and ease out only the idle offset when looking up.
+	var settle := smoothstep(0.16, 0.52, pitch) * (1.0 - bob_strength)
+	var idle_y := sin(breath_elapsed * 1.75) * IDLE_BREATH * (1.0 - bob_strength * 0.7) * (1.0 - settle)
 	var right_axis := Vector3(cos(yaw), 0.0, -sin(yaw))
 	var target_bob := right_axis * walk_x + Vector3.UP * (walk_y + idle_y)
 	head_bob_offset = head_bob_offset.lerp(target_bob, 1.0 - exp(-14.0 * dt))

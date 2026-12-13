@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled, shadows_disabled;
 
 #include "compat_color.gdshaderinc"
+#include "v048_platform_wind.gdshaderinc"
 
 // 拱窗斜光束内的双层暖金浮尘微粒（亮金星芯 + 琥珀外晕，纯 GPU 顶点动画）
 uniform vec3 sun_from = vec3(-0.69, 0.45, -0.56);
@@ -31,10 +32,15 @@ void vertex() {
 		sin(t * 0.41 + seed * 19.0) * (drift_radius * 0.65) + (cycle - 0.5) * 0.32,
 		cos(t * 0.51 + seed * 17.0) * drift_radius + (cycle - 0.5) * 0.48
 	);
+	sway.xz += platform_air(base_pos) * (.34 + .12 * speed);
 	vec3 world_pos = base_pos + sway;
 
 	// 距离相机过近或过远时柔和隐去，保证中前月台与拱窗斜光内清晰可见
 	float cam_dist = distance(CAMERA_POSITION_WORLD, world_pos);
+	if (fine_air) {
+		size *= mix(.37, .77, smoothstep(1.5, 10., cam_dist));
+		fade *= .76;
+	}
 	float dist_fade = smoothstep(1.2, 3.2, cam_dist) * (1.0 - smoothstep(24.0, 38.0, cam_dist));
 
 	// 迎向阳光方向时微粒更通透，并伴随轻柔闪烁

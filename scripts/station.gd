@@ -8,9 +8,13 @@ const FloorReflection := preload("res://scripts/floor_reflection.gd")
 const BoardingMotion := preload("res://scripts/boarding_motion.gd")
 const WebRenderBudget := preload("res://scripts/web_render_budget.gd")
 const AmbientLife := preload("res://scripts/ambient_life.gd")
+const DetailPass := preload("res://scripts/detail_pass.gd")
 const Soundscape := preload("res://scripts/station_soundscape.gd")
 const TimeAtmosphere := preload("res://scripts/time_atmosphere.gd")
-const KEYS := ["platform", "overlook", "viaduct", "carriage"]
+const KEYS := ["platform", "overlook", "viaduct", "carriage", "cab"]
+const CAB_EYE := Vector3(16.303, 13.038, 5.57)
+const CAB_FOV := 84.0
+const CAB_TARGET := Vector3(17.01, 12.69, 5.57)
 const CAPTURE_KEYS := ["platform", "overlook", "viaduct", "carriage"]
 # Track-side overview matched to the station clock and bridge lamps in the reference.
 const CLOUD_VIEW_POSITION := Vector3(60.599, 32.342, 51.155)
@@ -36,8 +40,10 @@ var stone_surfaces: Dictionary
 var wheel_surfaces: Dictionary
 var last_wheel_x := INF
 var last_train_audio_x := 0.0
+var last_travel_delta := 0.0
 var reflecting := false
 var soundscape: Node
+var detail_pass := DetailPass.new()
 var atmosphere: Node
 var metadata: Dictionary
 var walkable: Dictionary
@@ -137,6 +143,7 @@ func _ready() -> void:
 
 	print("Loaded v048 station, railcars and distant scenery. Boarding animations ready: ", boarding_available)
 	var args := OS.get_cmdline_user_args()
+	detail_pass.install(self, not args.has("--original"))
 	var time_arg := args.find("--time-mode")
 	if time_arg >= 0 and time_arg + 1 < args.size():
 		set_time_mode(TimeAtmosphere.parse_mode_name(args[time_arg + 1]), true, true)
@@ -360,8 +367,11 @@ func select_view(index: int, instant := false) -> void:
 	var was_walking: bool = walker.walking
 	active_view = index
 	walker.walking = false
+	if was_walking:
+		detail_pass.sync_camera_aa(self)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	if instant or was_walking or previous_view == index:
+	# Cut across the bulkhead so the camera never glides through the chair.
+	if instant or was_walking or previous_view == index or index == 4 or previous_view == 4:
 		_pose_camera(KEYS[index])
 	else:
 		_glide_to_camera(KEYS[index])
@@ -371,6 +381,10 @@ func select_view(index: int, instant := false) -> void:
 
 
 func _camera_target(key: String) -> Dictionary:
+	if key == "cab":
+		return {"position": train.position + CAB_EYE,
+				"rotation": Basis.looking_at(CAB_TARGET - CAB_EYE).get_rotation_quaternion(),
+				"fov": CAB_FOV, "near": .024, "far": 1800.}
 	var pose: Dictionary = metadata["cameras"][key]
 	var target_pos := Visuals.vector(pose["position"])
 	var target_rot := Visuals.rotation_of(pose["rotation"])
@@ -437,11 +451,12 @@ func _spawn_walker(inside_carriage := false) -> void:
 	var pose: Dictionary = metadata["cameras"][key]
 	var place := Visuals.vector(pose["position"])
 	if inside_carriage:
-		place.x += train.position.x
+		place.x = minf(place.x, 16.015) + train.position.x
 		place.y = Collision.TRAIN_FLOOR + 0.040
 	else:
 		place.y = Collision.PLATFORM_TOP + 0.040
 	walker.enter(place, Visuals.rotation_of(pose["rotation"]) * Vector3.FORWARD)
+	detail_pass.sync_camera_aa(self)
 
 
 func _update_hud() -> void:
@@ -471,6 +486,7 @@ func _set_doors(open: bool) -> void:
 	if not open:
 		_set_boarding(false)
 	if is_instance_valid(soundscape):
+		soundscape.door_open = open
 		soundscape.play_door_motion(open)
 	boarding.play(BoardingMotion.DEPLOY if open else BoardingMotion.RETRACT)
 	await boarding.animation_finished
@@ -501,6 +517,16 @@ func request_door() -> void:
 		_notice("踏梯已放下，可以登车" if open else "踏梯已收起，车门已关闭")
 
 
+# Tweens advance after _process. Update the follow camera in the same callback
+# to avoid one frame of motion between the eye and the instruments.
+func _travel_to(x: float) -> void:
+	train.position.x = x
+	if active_view == 4:
+		framing.position = train.position + CAB_EYE
+	elif active_view == 3 and not walker.walking and (not camera_tween or not camera_tween.is_valid()):
+		framing.position = train.position + Visuals.vector(metadata["cameras"]["carriage"]["position"])
+
+
 func run_train_cycle() -> void:
 	if train_in_motion:
 		return
@@ -514,7 +540,7 @@ func run_train_cycle() -> void:
 		soundscape.play_departure_chime()
 	await get_tree().create_timer(0.35).timeout
 	var departure := create_tween()
-	departure.tween_property(train, "position:x", WEST_APPROACH_X, 6.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	departure.tween_method(_travel_to, train.position.x, WEST_APPROACH_X, 6.8).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	departure.tween_interval(0.7)
 	await departure.finished
 	await _arrive_from_west()
@@ -528,8 +554,8 @@ func _arrive_from_west() -> void:
 	var speed := absf(WEST_APPROACH_X) / (ARRIVAL_CRUISE_TIME + ARRIVAL_BRAKING_TIME * 0.5)
 	var braking_start := -speed * ARRIVAL_BRAKING_TIME * 0.5
 	var arrival := create_tween()
-	arrival.tween_property(train, "position:x", braking_start, ARRIVAL_CRUISE_TIME)
-	arrival.tween_property(train, "position:x", 0.0, ARRIVAL_BRAKING_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	arrival.tween_method(_travel_to, train.position.x, braking_start, ARRIVAL_CRUISE_TIME)
+	arrival.tween_method(_travel_to, braking_start, 0.0, ARRIVAL_BRAKING_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	await arrival.finished
 	if is_instance_valid(soundscape):
 		soundscape.play_air_brake()
@@ -557,14 +583,21 @@ func _process(delta: float) -> void:
 			_notice(("半点钟声 · %02d:%02d" if is_half else "正点钟声 · %02d:%02d") % [int(local_now.hour), int(local_now.minute)])
 		if reflection:
 			reflection.needs_refresh = true
+	if station_clock:
+		detail_pass.tick_clock(station_clock.last_seconds)
 	if is_instance_valid(soundscape):
 		if is_instance_valid(atmosphere):
 			soundscape.set_atmosphere_weights(atmosphere.dusk_blend, atmosphere.night_blend)
-		var dt_safe := maxf(delta, 0.001)
-		var delta_x := absf(train.position.x - last_train_audio_x)
+		## Displacement is from the previous tween step, which used the previous delta.
+		var dt_safe := maxf(last_travel_delta, .001)
+		last_travel_delta = delta
+		var displacement := train.position.x - last_train_audio_x
+		var delta_x := absf(displacement)
 		last_train_audio_x = train.position.x
 		# 过滤瞬移复位帧，仅把连续平滑行驶速度与主相机方位送入铁轨低鸣空间调制
 		var train_speed := (delta_x / dt_safe) if delta_x < 5.0 else 0.0
+		detail_pass.stir_air(train.position.x, train_speed * signf(displacement) if train_in_motion else 0., delta)
+		detail_pass.driving_instruments(train_speed if train_in_motion else 0.0, delta, atmosphere.night_blend + .46 * atmosphere.dusk_blend)
 		soundscape.update_train_motion(train.position.x, train_speed, train_in_motion and train_speed > 0.08, delta, get_viewport().get_camera_3d())
 		soundscape.update_spatial_mix(walker.walking, walker.global_position, active_view, delta)
 		if hud:
@@ -625,6 +658,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_finish_entrance_cinematic(false)
 			get_viewport().set_input_as_handled()
 		return
+	if active_view == 4 and _cab_camera_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if active_view == 1 and _cloud_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -643,12 +679,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_2, KEY_F2: select_view(1)
 		KEY_3, KEY_F3: select_view(2)
 		KEY_4, KEY_F4: select_view(3)
+		KEY_5: select_view(4)
 		KEY_TAB, KEY_W, KEY_A, KEY_S, KEY_D:
 			if (active_view == 0 or active_view == 3) and (not walker.walking or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED):
 				begin_walk()
 		KEY_HOME:
-			if active_view == 1:
-				select_view(1, true)
+			if active_view in [1, 4]:
+				select_view(active_view, true)
 		KEY_E:
 			if active_view != 1:
 				request_door()
@@ -657,6 +694,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F5: set_time_mode(TimeAtmosphere.MODE_DAY)
 		KEY_F6: set_time_mode(TimeAtmosphere.MODE_DUSK)
 		KEY_F7: set_time_mode(TimeAtmosphere.MODE_NIGHT)
+		KEY_P:
+			detail_pass.apply(self, not detail_pass.enabled)
+			_notice("已开启细节精修" if detail_pass.enabled else "已关闭细节精修")
 		KEY_M: toggle_mute()
 		KEY_H: hud.toggle_interface()
 		KEY_ESCAPE:
@@ -664,6 +704,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			if hud.interface_hidden:
 				hud.toggle_interface()
 			_update_hud()
+
+
+func _cab_camera_input(event: InputEvent) -> bool:
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		var delta: Vector2 = event.screen_relative * (.003 * framing.fov / CAB_FOV)
+		framing.rotation = Vector3(clampf(framing.rotation.x - delta.y, -1.54, .98),
+				clampf(framing.rotation.y - delta.x, -3.02, -.12), 0.)
+		return true
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var step := -1. if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.
+			framing.fov = clampf(framing.fov + step * 5. * clampf(event.factor, .25, 3.), 24., 92.)
+			return true
+	return false
 
 
 func _move_cloud_camera(offset: Vector3) -> void:

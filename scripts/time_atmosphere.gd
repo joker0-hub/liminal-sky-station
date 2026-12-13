@@ -29,6 +29,13 @@ var _light_records: Array[Dictionary] = []
 var _night_hall_lights: Array[OmniLight3D] = []
 var _reflection_probes: Array[ReflectionProbe] = []
 var _birds_node: Node3D
+var fine_light := false
+
+
+func set_fine_light(value: bool) -> void:
+	fine_light = value
+	_apply_lights()
+	_apply_environment()
 
 
 ## 采集场景中所有受时刻影响的材质、灯光、环境与反射探针，记录晴昼原始快照。
@@ -439,7 +446,12 @@ func _apply_lights() -> void:
 				light.light_energy = base_e * (1.0 * day_w + 1.45 * d + 2.65 * n)
 
 			"cabin_interior":
+				var driver := fine_light and String(light.name).begins_with("司机室")
 				var col := base_c.lerp(Color("#ffb668"), d).lerp(Color("#ffa446"), n)
+				if driver:
+					# Let the instrument lamps and jade reading light define the desk at night.
+					col = base_c.lerp(Color("#ffd99d"), d).lerp(Color("#ffbf80"), n)
+					base_e *= 1. - .31 * d - .66 * n
 				light.light_energy = base_e * (1.0 * day_w + 1.55 * d + (3.20 if _is_forward else 2.85) * n)
 				light.light_color = col
 
@@ -465,6 +477,9 @@ func _apply_environment() -> void:
 	var base_amb_col: Color = _env_base["ambient_color"]
 	var dusk_amb_col := Color("#825a8c")
 	var night_amb_col := Color("#1a3573")
+	if fine_light:
+		dusk_amb_col = Color("#877195")
+		night_amb_col = Color("#344c82")
 	var amb_col := base_amb_col.lerp(dusk_amb_col, d).lerp(night_amb_col, n)
 
 	var base_amb_e: float = _env_base["ambient_energy"]
@@ -477,7 +492,7 @@ func _apply_environment() -> void:
 	_world_env.tonemap_exposure = base_exp * (1.0 * day_w + 1.02 * d + 1.03 * n)
 
 	var base_sat: float = _env_base["saturation"]
-	_world_env.adjustment_saturation = base_sat + d * 0.08 + n * 0.07
+	_world_env.adjustment_saturation = base_sat + d * (.038 if fine_light else .08) + n * (.046 if fine_light else .07)
 
 	var base_con: float = _env_base["contrast"]
 	_world_env.adjustment_contrast = base_con + d * 0.03 + n * 0.06
@@ -486,6 +501,8 @@ func _apply_environment() -> void:
 	var base_bloom: float = _env_base["glow_bloom"]
 	var target_dusk_bloom := 0.06 if _is_forward else 0.09
 	var target_night_bloom := 0.13 if _is_forward else 0.15
+	if fine_light:
+		target_night_bloom *= .77
 	_world_env.glow_bloom = base_bloom * day_w + target_dusk_bloom * d + target_night_bloom * n
 
 	var base_glow_i: float = _env_base["glow_intensity"]

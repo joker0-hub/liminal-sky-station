@@ -5,6 +5,7 @@ uniform float face_reflectance = 0.032;
 uniform float grazing_reflectance = 0.24;
 uniform float reflection_roughness = 1.35;
 uniform bool authored_station_glass = false;
+uniform bool fine_detail = false;
 uniform bool canopy_glass = false;
 uniform bool web_glazing = false;
 uniform float dusk_blend = 0.0;
@@ -17,8 +18,43 @@ float glass_fresnel(float facing, float index_of_refraction) {
 	return 0.5 * (perpendicular * perpendicular + parallel * parallel);
 }
 
+// Original solid panes share normals with the thin edges. Recover the face
+// and the two perpendicular barrel profiles in station coordinates.
+vec3 pane_normal(vec3 p, vec3 face) {
+	vec3 corrected = face;
+	if (canopy_glass && p.x > -14.01 && p.x < 37.51) {
+		bool west = p.x < -3.0;
+		bool east = p.x > 34.0;
+		float rise = west ? 1.05 : (east ? 1.35 : 2.65);
+		float sill = west ? 12.65 : (east ? 12.92 : 13.25);
+		vec3 barrel = vec3(0.0, (p.y - sill) / (rise * rise), (p.z + 0.875) / 12.96);
+		bool clock_hall = p.x > 12.385 && p.x < 24.615;
+		if (clock_hall) {
+			barrel = vec3(p.x - 18.5, p.y - 13.28, 0.0);
+		}
+		if (dot(barrel, barrel) > 0.0001) {
+			vec3 curve = normalize(barrel);
+			float alignment = dot(face, curve);
+			corrected = mix(face, sign(alignment)*curve, smoothstep(0.94, 0.992, abs(alignment)));
+		}
+	}
+	// Minute waviness in rolled glass, resolved only on nearby panes.
+	float ripple = sin(p.y * 12.8 + p.x * 4.6 + sin(p.z * 5.7));
+	float curl = sin(p.z * 8.3 - p.y * 2.6 + p.x * 4.8);
+	return normalize(corrected + vec3(ripple, curl, ripple * curl) * 0.0026);
+}
+
 void fragment() {
 	vec3 normal = normalize(NORMAL);
+	vec3 world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (authored_station_glass && fine_detail) {
+		// Differentiate before adding the camera translation to preserve precision on thin panes.
+		vec3 geo = mat3(INV_VIEW_MATRIX) * cross(dFdx(VERTEX), dFdy(VERTEX));
+		if (dot(geo,geo) > 1e-18) {
+			vec3 corrected = pane_normal(world_pos, normalize(geo));
+			normal = normalize(mat3(VIEW_MATRIX) * corrected);
+		}
+	}
 	vec3 eye = normalize(VIEW);
 	float facing = clamp(abs(dot(normal, eye)), 0.0, 1.0);
 	float grazing = pow(1.0 - facing, 5.0);
@@ -30,7 +66,6 @@ void fragment() {
 	env_tint = mix(env_tint, vec3(1.18, 0.72, 0.62), dusk_blend);
 	env_tint = mix(env_tint, vec3(0.09, 0.19, 0.42), night_blend);
 	reflection *= env_tint;
-	vec3 world_pos = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// 相机离车站较远（云海全景/桥拱视角）时增强琉璃穹顶暖金泛光，站内仰望时保持高透以清晰观看银河繁星
 	float exterior_view = smoothstep(14.0, 34.0, distance(CAMERA_POSITION_WORLD, vec3(14.0, 14.0, -0.5)));
 

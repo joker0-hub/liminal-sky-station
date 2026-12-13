@@ -8,6 +8,7 @@ uniform sampler2D brushed_finish : filter_linear_mipmap_anisotropic, repeat_enab
 uniform sampler2D sky_radiance : filter_linear_mipmap, repeat_enable;
 uniform sampler2D hall_radiance : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec3 gold_color;
+uniform bool fine_detail = false;
 uniform float roughness_base = 0.29;
 uniform float dusk_blend = 0.0;
 uniform float night_blend = 0.0;
@@ -44,6 +45,11 @@ void fragment() {
 	ALBEDO = metal;
 	METALLIC = mix(0.96, 0.84, oxidation);
 	ROUGHNESS = clamp(roughness_base + 0.085 * oxidation - 0.055 * edge_wear + (surface.g - 0.5) * 0.10, 0.19, 0.63);
+	if (fine_detail) {
+		float distance_fade = smoothstep(7.0,26.0,length(CAMERA_POSITION_WORLD-station_position));
+		ROUGHNESS += .087*distance_fade;
+		METALLIC -= .06*distance_fade;
+	}
 	SPECULAR = 0.41;
 	NORMAL = finish_relief(VERTEX, normal, 0.00012 * surface.r);
 

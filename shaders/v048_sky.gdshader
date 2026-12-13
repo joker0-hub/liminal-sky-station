@@ -211,14 +211,16 @@ void sky() {
 		// 劈开银心的曲折星际暗尘裂谷与细密暗丝络（Dark Rift）
 		float rift_noise = sky_fbm(ray * 12.5 + vec3(5.8, 3.3, 8.1));
 		float rift_detail = sky_fbm(ray * 31.0 - vec3(1.5, 7.2, 4.4));
-		float rift_center = exp(-pow((lat + (rift_noise - 0.5) * 0.11) * 13.5, 2.0));
+		float rift_offset = (lat + (rift_noise - 0.5) * 0.11) * 13.5;
+		float rift_center = exp(-rift_offset * rift_offset);
 		float dark_rift = rift_center * smoothstep(0.24, 0.66, rift_noise * 0.55 + rift_detail * 0.45);
 		// 次级暗尘孔洞，让星团边缘呈碎裂绒毛感
 		float dust_web = smoothstep(0.46, 0.78, sky_fbm(ray * 28.0 + vec3(2.1, 8.7, 1.3))) * main_band * 0.52;
 		float total_dust = clamp(dark_rift * 0.88 + dust_web, 0.0, 0.92);
 
 		// 柔和的低空银心增亮（避免被 Bloom 冲成实心白雾球，保留每颗星团颗粒）
-		float core_lift = 0.86 + 0.32 * exp(-pow((elev - 0.18) * 2.8, 2.0));
+		float core_offset = (elev - 0.18) * 2.8;
+		float core_lift = 0.86 + 0.32 * exp(-core_offset * core_offset);
 
 		// 清透克制的深蓝-冰银星云辉光底色 + 暗尘丝络压暗
 		float nebula_mask = (outer_band * 0.26 + main_band * 0.64 + core_band * 0.76) * star_clouds * core_lift;

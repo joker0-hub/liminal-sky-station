@@ -73,8 +73,8 @@ const COMPASS := preload("res://assets/reference/compass.png")
 const OPENING_LETTERING := preload("res://assets/fonts/liminal-opening-serif.ttf")
 const INTERFACE_REGULAR := preload("res://assets/fonts/liminal-sans.otf")
 const INTERFACE_BOLD := preload("res://assets/fonts/liminal-sans-bold.otf")
-const VIEW_LABELS := ["月台", "云海", "桥拱", "车厢"]
-const VIEW_NAMES := ["PlatformView", "CloudView", "ViaductView", "CarriageView"]
+const VIEW_LABELS := ["月台", "云海", "桥拱", "车厢", "操控室"]
+const VIEW_NAMES := ["PlatformView", "CloudView", "ViaductView", "CarriageView", "CabView"]
 const TIME_LABELS := ["晴昼", "暮光", "星夜"]
 const TIME_NAMES := ["DayTime", "DuskTime", "NightTime"]
 
@@ -396,8 +396,8 @@ func _build_interface() -> void:
 	bar.add_child(walk_button)
 
 	reset_button = _button("复位", 13)
-	reset_button.tooltip_text = "回到云海起始机位（Home）"
-	reset_button.pressed.connect(func(): shot_requested.emit(1))
+	reset_button.tooltip_text = "回到起始机位（Home）"
+	reset_button.pressed.connect(func(): shot_requested.emit(active_index))
 	bar.add_child(reset_button)
 
 	door_button = _button("开门", 13)
@@ -568,14 +568,16 @@ func set_display(index: int, walking: bool, captured: bool) -> void:
 	mode_label.text = view_name
 	if cloud_view:
 		hint.text = "左键环视  ·  右键平移  ·  滚轮进退  ·  WASD 移动  ·  Q / E 升降  ·  N 时刻"
+	elif index == 4:
+		hint.text = "左键环视  ·  滚轮远近  ·  Home 复位  ·  T 进站  ·  N 时刻  ·  H 隐藏界面"
 	elif captured:
 		hint.text = "WASD 步行  ·  鼠标环视  ·  E 开关车门  ·  N 切换时刻  ·  Esc 释放光标"
 	else:
-		hint.text = "1-4 机位  ·  Tab 步行  ·  E 车门  ·  T 进站  ·  N 切换时刻  ·  H 隐藏界面"
+		hint.text = "1-5 机位  ·  Tab 步行  ·  E 车门  ·  T 进站  ·  N 时刻  ·  P 细节精修  ·  H 隐藏界面"
 	for slot in shot_buttons.size():
 		_style_pill_button(shot_buttons[slot], slot == index, true)
 	walk_button.visible = can_walk
-	reset_button.visible = cloud_view
+	reset_button.visible = cloud_view or index == 4
 	_style_pill_button(walk_button, walking, true)
 	_style_pill_button(reset_button, false, true)
 	_style_pill_button(door_button, doors_open, true)

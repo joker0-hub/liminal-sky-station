@@ -4,6 +4,8 @@ render_mode cull_disabled;
 #include "v048_finish_details.gdshaderinc"
 #include "compat_color.gdshaderinc"
 
+uniform bool fine_detail = false;
+uniform sampler2D finish_atlas : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 dark_pigment;
 uniform vec3 light_pigment;
 uniform sampler2D albedo_map : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -88,6 +90,19 @@ void fragment() {
 		float groove = smoothstep(6.0, 32.0, -curvature) * resolved * edge_finish;
 		tone *= 1.0 + 0.17 * bevel - 0.15 * groove;
 		ROUGHNESS *= 1.0 - 0.19 * bevel;
+	}
+	if (fine_detail && clock_face < 0.5) {
+		// Broad enamel brushwork on iron. Warm lit edges, cooler deep blue in recesses.
+		vec3 p = station_position;
+		vec2 wash_uv = vec2(p.x*.38 + p.z*.29, p.y*.91 + p.z*.41);
+		vec2 layers = texture(finish_atlas, wash_uv).rb - .5;
+		float age = smoothstep(-.24,.22,layers.y + .29*layers.x)-.5;
+		float foot = 1.0 - smoothstep(.015,.35,abs(p.y-10.512));
+		float blue = smoothstep(.006,.062,base.b-base.r);
+		float far_lod = smoothstep(9.0,31.0,length(CAMERA_POSITION_WORLD-p));
+		tone *= vec3(1.0) + vec3(.14,.12,.085)*age*blue;
+		tone *= 1.0 - blue*foot*(.048+.08*max(0.0,-age));
+		ROUGHNESS = clamp(ROUGHNESS+.039*layers.x+.067*far_lod+.029*foot,.16,1.0);
 	}
 	ALBEDO = min(base * tone, vec3(1.0));
 	vec3 extra_emission = vec3(0.0);

@@ -1,6 +1,7 @@
 shader_type spatial;
 
 #include "v048_finish_details.gdshaderinc"
+#include "v048_microfinish.gdshaderinc"
 #include "compat_color.gdshaderinc"
 
 uniform sampler2D stone_color : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -38,6 +39,26 @@ void fragment() {
 	vec3 incident = max(texture(stone_light, UV).rgb, vec3(0.0));
 	vec3 surface = texture(stone_surface, UV).rgb;
 	vec3 position = stone_world_position;
+	// Match the 140 by 10 slab grid. Leave the separate safety strip unaffected.
+	float seam = 0.0;
+	float rim = 0.0;
+	float slab_value = 0.0;
+	if (fine_detail && position.z < 3.388) {
+		vec2 size = vec2(0.855, 0.8561);
+		vec2 uv = (position.xz - vec2(-59.85, -5.173)) / size;
+		vec2 joint = abs(fract(uv + 0.5) - 0.5) * size;
+		float dist = min(joint.x, joint.y);
+		vec2 noise = texture(finish_atlas, position.xz * 0.18).gb - 0.5;
+		float close = 1.0 - smoothstep(6.0, 24.0, length(CAMERA_POSITION_WORLD - position));
+		float worn = dist + 0.004 * noise.g;
+		seam = (1.0 - smoothstep(0.006, 0.022, worn)) * close;
+		rim = (smoothstep(0.005, 0.010, worn) - smoothstep(0.010, 0.016, worn)) * close;
+		slab_value = finish_hash(vec3(floor(uv), 4.8)) - 0.5;
+		float moisture = clamp(surface.g * (0.80 + 0.20 * slab_value + 0.45 * noise.r) + 0.28 * noise.g, 0.0, 1.0);
+		surface.g = moisture * (1.0 - 0.65 * seam);
+		surface.b = clamp(surface.b + 0.044 * (1.0 - moisture) + 0.03 * noise.r, 0.09, 0.48);
+		stone *= 1.0 + 0.06 * slab_value + 0.046 * noise.g;
+	}
 	vec3 normal_world = normalize(mat3(INV_VIEW_MATRIX) * NORMAL);
 	vec3 reflected_ray = reflect(normalize(position - CAMERA_POSITION_WORLD), normal_world);
 	vec3 to_light = raking_lamp_position - position;
@@ -162,5 +183,15 @@ void fragment() {
 		glow += reflected * fresnel;
 	}
 #endif
+	if (fine_detail) {
+		// Pores show through a thin film, but water fills their relief first.
+		float pores = texture(finish_atlas, position.xz * 1.34).b - 0.5;
+		float dry = 1.0 - smoothstep(0.08, 0.86, surface.g);
+		ALBEDO *= 1.0 + pores * (0.18 + 0.15 * dry);
+		ROUGHNESS = clamp(ROUGHNESS - pores * 0.16 * dry, 0.19, 0.78);
+		ALBEDO *= 1.0 - 0.14 * seam + 0.07 * rim;
+		glow *= (0.94 + 0.06 * surface.g) * (1.0 - 0.15 * seam + 0.055 * rim);
+		NORMAL = finish_relief(VERTEX, normalize(NORMAL), pores * dry * 0.00048 - seam * 0.0014);
+	}
 	EMISSION = glow;
 }

@@ -419,6 +419,63 @@
 			window.addEventListener('pointerdown', window.unlockStationAudio, { passive: true, capture: true });
 			window.addEventListener('keydown', window.unlockStationAudio, { passive: true, capture: true });
 		})();
+		// The non-threaded Godot mixer can miss a refill while WebGL compiles a shader.
+		// Keep the long piano loop on the audio clock. Godot still drives the mix.
+		window.liminalPiano = (() => {
+			let source, gain, tone, meter, pending = 0, failed = false;
+			const wave = new Float32Array(256);
+			function stop() {
+				++pending;
+				if (source) {
+					source.stop();
+					for (const node of [source, tone, gain, meter]) node.disconnect();
+					source = tone = gain = meter = null;
+				}
+			}
+			async function start(base64) {
+				stop();
+				const ticket = pending;
+				failed = false;
+				try {
+					const ctx = window.__liminalAudioContexts.find(item => item.state !== 'closed');
+					if (!ctx) throw new Error('No audio context');
+					const bytes = Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+					const buffer = await ctx.decodeAudioData(bytes.buffer);
+					if (ticket !== pending) return;
+					const player = ctx.createBufferSource();
+					player.buffer = buffer;
+					player.loop = true;
+					tone = ctx.createBiquadFilter();
+					tone.type = 'lowpass';
+					tone.frequency.value = 4000;
+					tone.Q.value = -3;
+					gain = ctx.createGain();
+					gain.gain.value = 0;
+					meter = ctx.createAnalyser();
+					meter.fftSize = wave.length;
+					player.connect(tone).connect(gain).connect(meter).connect(ctx.destination);
+					player.start();
+					source = player;
+					console.info('Station piano ready', buffer.duration);
+				} catch (error) {
+					if (ticket !== pending) return;
+					failed = true;
+					console.warn('Station piano using Godot decoder', error.message);
+				}
+			}
+			function mix(level, cutoff) {
+				if (failed) return -1;
+				if (!source) return 0;
+				const now = source.context.currentTime;
+				gain.gain.setTargetAtTime(level, now, level > 0 ? 0.025 : 0.006);
+				tone.frequency.setTargetAtTime(cutoff, now, 0.035);
+				meter.getFloatTimeDomainData(wave);
+				let peak = 0;
+				for (let i = 0; i < wave.length; ++i) peak = Math.max(peak, Math.abs(wave[i]));
+				return peak;
+			}
+			return { start, mix, stop };
+		})();
 	</script>
 	<script id="godot-loader" src="$GODOT_URL" defer></script>
 	<script>
@@ -432,7 +489,7 @@
 			const STALL_TIMEOUT_MS = 15000;
 			const MAX_PART_ATTEMPTS = 6;
 			const BOOT_SOFT_NOTICE_MS = 18000;
-			const BOOT_HARD_TIMEOUT_MS = 75000;
+			const BOOT_RETRY_OFFER_MS = 75000;
 
 			const canvas = document.querySelector('#canvas');
 			const status = document.querySelector('#status');
@@ -455,7 +512,7 @@
 			let bootSettled = false;
 			let retryMode = 'reload'; // 'resume' | 'reload'
 			let softTimer = null;
-			let hardTimer = null;
+			let retryOfferTimer = null;
 			let bootRejectionHandler = null;
 			const memStore = new Map();
 			const bootStartAt = performance.now();
@@ -528,7 +585,7 @@
 
 			function clearBootGuards() {
 				if (softTimer) { clearTimeout(softTimer); softTimer = null; }
-				if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+				if (retryOfferTimer) { clearTimeout(retryOfferTimer); retryOfferTimer = null; }
 				if (bootRejectionHandler) {
 					window.removeEventListener('unhandledrejection', bootRejectionHandler);
 					bootRejectionHandler = null;
@@ -577,6 +634,8 @@
 			window.stationOpeningReady = callback => {
 				if (!notice.hidden) return;
 				bootSettled = true;
+				retry.hidden = true;
+				setSubNotice('');
 				clearBootGuards();
 				stats.totalMs = Math.round(performance.now() - bootStartAt);
 				enterStation = callback;
@@ -1031,11 +1090,16 @@
 						setSubNotice('首次进入正在编译 WebGL 光影着色器，请稍候片刻…');
 					}
 				}, BOOT_SOFT_NOTICE_MS);
-				hardTimer = setTimeout(() => {
+				retryOfferTimer = setTimeout(() => {
 					if (!bootSettled && notice.hidden) {
-						fail('场景光影准备超时，请重新加载。', new Error('Engine warmup timeout'), 'reload');
+						// Slow shader compilation can block the main thread past the timer.
+						// Let the queued ready callback win, but keep a manual retry available.
+						setSubNotice('光影仍在准备，完成后将自动显示入口。也可以重新加载。');
+						retryMode = 'reload';
+						retryLabel.textContent = '重新加载';
+						retry.hidden = false;
 					}
-				}, BOOT_HARD_TIMEOUT_MS);
+				}, BOOT_RETRY_OFFER_MS);
 
 				const engine = new Engine({
 					...GODOT_CONFIG,

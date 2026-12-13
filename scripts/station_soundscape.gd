@@ -1,7 +1,7 @@
 extends Node
 
 ## 天空车站声音叙事与空间声景管理器（丝绒柔和治愈版）。
-## 负责多总线暖色温滤波与母带限幅、四机位/室内外声场过渡、三时段声景联动、
+## 负责多总线暖色温滤波与母带限幅、五机位/室内外声场过渡、三时段声景联动、
 ## 列车空间方位平移、入站穿云轻风过渡以及极克制的站台暖音风铃点缀。
 
 const BUS_WIND := &"StationWind"
@@ -20,7 +20,8 @@ const DOOR_RETRACT := preload("res://assets/audio/door_retract.wav")
 const CLOCK_HOUR := preload("res://assets/audio/clock_chime_hour.wav")
 const CLOCK_HALF := preload("res://assets/audio/clock_chime_half.wav")
 const CABIN_AMBIENCE := preload("res://assets/audio/cabin_ambience_loop.wav")
-const CABIN_BGM := preload("res://assets/audio/cabin_bgm_loop.ogg")
+const CABIN_BGM := "res://assets/audio/cabin_bgm_loop.ogg"
+const WEB_PIANO := "res://assets/audio/cabin_bgm_loop.bin"
 const AMBIENT_WIND_CHIME := preload("res://assets/audio/ambient_wind_chime.wav")
 const WHOOSH_ENTRANCE := preload("res://assets/audio/whoosh_entrance.wav")
 
@@ -34,6 +35,18 @@ const BGM_OPEN_SKY_CUTOFF := 2500.0
 const SFX_WARM_CUTOFF := 2200.0
 const SILENT_DB := -80.0
 
+var fine_detail := false
+var door_open := false
+var door_mix := 0.0
+var detail_mix := 0.0
+var music_duck_db := 0.0
+var mix_meter := 0.0
+var hall: AudioEffectReverb
+var wind_pan: AudioEffectPanner
+var cab_mix := 0.0
+var clock_pan: AudioEffectPanner
+var door_pan: AudioEffectPanner
+var event_bus := -1
 var active := false
 var muted := false
 var ambience_enabled := true
@@ -62,6 +75,8 @@ var sfx_lowpass: AudioEffectLowPassFilter
 var wind_player: AudioStreamPlayer
 var cabin_ambience_player: AudioStreamPlayer
 var bgm_player: AudioStreamPlayer
+var web_piano: JavaScriptObject
+var _mute_revision := 0
 var rail_rumble_player: AudioStreamPlayer
 var chime_player: AudioStreamPlayer
 var departure_player: AudioStreamPlayer
@@ -86,6 +101,7 @@ func activate() -> void:
 	_setup_buses()
 	_build_players()
 	_start_loops()
+	_sync_channel_mutes()
 	update_spatial_mix(false, Vector3.ZERO, 0, 0.016)
 
 
@@ -128,8 +144,41 @@ func _setup_buses() -> void:
 		AudioServer.add_bus_effect(rail_idx, rail_panner)
 
 	# 5. 事件音效总线（全局暖色温低通保底，杜绝任何突兀尖锐高频）
-	var sfx_idx := _ensure_bus(BUS_SFX)
-	sfx_lowpass = _ensure_lowpass(sfx_idx, SFX_WARM_CUTOFF, 0.15)
+	event_bus = _ensure_bus(BUS_SFX)
+	sfx_lowpass = _ensure_lowpass(event_bus, SFX_WARM_CUTOFF, 0.15)
+	for i in AudioServer.get_bus_effect_count(event_bus):
+		var effect := AudioServer.get_bus_effect(event_bus, i)
+		if effect is AudioEffectReverb:
+			hall = effect
+	if hall == null:
+		hall = AudioEffectReverb.new()
+		hall.predelay_msec = 31.0
+		hall.predelay_feedback = 0.14
+		hall.room_size = 0.62
+		hall.damping = 0.72
+		hall.hipass = 0.27
+		hall.dry = 1.0
+		hall.wet = 0.0
+		AudioServer.add_bus_effect(event_bus, hall)
+	for i in AudioServer.get_bus_effect_count(wind_idx):
+		var effect := AudioServer.get_bus_effect(wind_idx, i)
+		if effect is AudioEffectPanner:
+			wind_pan = effect
+	if wind_pan == null:
+		wind_pan = AudioEffectPanner.new()
+		AudioServer.add_bus_effect(wind_idx, wind_pan)
+
+
+func _event_pan(bus: StringName) -> AudioEffectPanner:
+	var index := _ensure_bus(bus)
+	AudioServer.set_bus_send(index, BUS_SFX)
+	for slot in AudioServer.get_bus_effect_count(index):
+		var existing := AudioServer.get_bus_effect(index, slot)
+		if existing is AudioEffectPanner:
+			return existing
+	var pan := AudioEffectPanner.new()
+	AudioServer.add_bus_effect(index, pan)
+	return pan
 
 
 func _ensure_bus(bus_name: StringName) -> int:
@@ -158,7 +207,7 @@ func _make_player(node_name: String, bus_name: StringName, stream: AudioStream =
 	var player := AudioStreamPlayer.new()
 	player.name = node_name
 	player.bus = bus_name
-	# 强制使用 Stream 播放管线，确保 Web AudioWorklet 完整支持总线滤波器与长音轨循环
+	# 保留环境音、车门与列车的空间滤波和混响。
 	player.playback_type = AudioServer.PLAYBACK_TYPE_STREAM
 	player.volume_db = initial_db
 	if stream != null:
@@ -174,16 +223,18 @@ func _build_players() -> void:
 
 	cabin_ambience_player = _make_player("CabinAmbience", BUS_CABIN, CABIN_AMBIENCE, SILENT_DB)
 
-	var bgm_stream := CABIN_BGM.duplicate() as AudioStreamOggVorbis
-	bgm_stream.loop = true
-	bgm_player = _make_player("CabinBgm", BUS_BGM, bgm_stream, -17.5)
+	bgm_player = _make_player("CabinBgm", BUS_BGM)
+	if OS.has_feature("web") and FileAccess.file_exists(WEB_PIANO):
+		web_piano = JavaScriptBridge.get_interface("liminalPiano")
 
 	rail_rumble_player = _make_player("RailRumble", BUS_RAIL, RAIL_RUMBLE, SILENT_DB)
 	chime_player = _make_player("ArrivalChime", BUS_SFX, CHIME_ARRIVAL, -16.5)
 	departure_player = _make_player("DepartureChime", BUS_SFX, CHIME_DEPARTURE, -17.0)
 	brake_player = _make_player("AirBrake", BUS_SFX, AIR_BRAKE, -17.5)
-	door_player = _make_player("DoorMotion", BUS_SFX, DOOR_DEPLOY, -18.5)
-	clock_player = _make_player("ClockTower", BUS_SFX, CLOCK_HOUR, -16.5)
+	clock_pan = _event_pan(&"StationClockTower")
+	door_pan = _event_pan(&"StationDoor")
+	door_player = _make_player("DoorMotion", &"StationDoor", DOOR_DEPLOY, -18.5)
+	clock_player = _make_player("ClockTower", &"StationClockTower", CLOCK_HOUR, -16.5)
 	whoosh_player = _make_player("EntranceWhoosh", BUS_SFX, WHOOSH_ENTRANCE, -19.5)
 	micro_event_player = _make_player("AmbientMicroEvent", BUS_SFX, AMBIENT_WIND_CHIME, -27.5)
 
@@ -191,8 +242,25 @@ func _build_players() -> void:
 func _start_loops() -> void:
 	wind_player.play()
 	cabin_ambience_player.play()
-	bgm_player.play()
+	if web_piano:
+		web_piano.start(Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(WEB_PIANO)))
+	else:
+		_start_engine_piano()
 	rail_rumble_player.play()
+
+
+func _start_engine_piano() -> void:
+	var music: AudioStreamOggVorbis
+	if FileAccess.file_exists(WEB_PIANO):
+		music = AudioStreamOggVorbis.load_from_buffer(FileAccess.get_file_as_bytes(WEB_PIANO))
+	else:
+		music = load(CABIN_BGM) as AudioStreamOggVorbis
+	if music == null:
+		push_error("Unable to decode the station piano")
+		return
+	music.loop = true
+	bgm_player.stream = music
+	bgm_player.play()
 
 
 ## 同步天空三时段权重（晴昼 / 暮光 / 蓝调星夜），平滑调节声场温暖度与静谧感。
@@ -214,7 +282,7 @@ func update_spatial_mix(walker_walking: bool, walker_pos: Vector3, active_view: 
 		# 站台在 z <= 3.50，踏梯过渡在 3.50 ~ 4.42，车厢内部在 z >= 4.42
 		target_interior = clampf(inverse_lerp(3.50, 4.42, walker_pos.z), 0.0, 1.0)
 	else:
-		target_interior = 1.0 if active_view == 3 else 0.0
+		target_interior = 1.0 if active_view in [3, 4] else 0.0
 		if active_view == 1:
 			target_open_sky = 1.0
 		elif active_view == 2:
@@ -226,6 +294,15 @@ func update_spatial_mix(walker_walking: bool, walker_pos: Vector3, active_view: 
 	open_sky_mix = lerpf(open_sky_mix, target_open_sky, mix_alpha)
 	viaduct_mix = lerpf(viaduct_mix, target_viaduct, mix_alpha)
 
+	detail_mix = lerpf(detail_mix, float(fine_detail), 1.0 - exp(-6.0 * dt))
+	door_mix = lerpf(door_mix, float(door_open), 1.0 - exp(-2.4 * dt))
+	cab_mix = lerpf(cab_mix, float(active_view == 4 and not walker_walking) * detail_mix, mix_alpha)
+	# 开门时让走道带入月台风声。关门后收短厅堂尾音，保留原有钢琴录音的空间。
+	var doorway := door_mix * interior_mix * detail_mix * (1. - .68 * cab_mix)
+	var enclosure := interior_mix * (1.0 - 0.48 * door_mix * (1. - .68 * cab_mix))
+	hall.wet = detail_mix * (lerpf(.145, .038, enclosure) * (1. - open_sky_mix * .84) + .135 * viaduct_mix)
+	sfx_lowpass.cutoff_hz = SFX_WARM_CUTOFF + detail_mix * (550.0 - 1020.0 * enclosure - 360. * viaduct_mix - 240. * cab_mix)
+	wind_pan.pan = detail_mix * sin(0.117 * gust_clock) * (0.09 + 0.10 * open_sky_mix) * (1.0 - enclosure)
 	var target_master := 0.0 if muted else 1.0
 	master_fade = lerpf(master_fade, target_master, 1.0 - exp(-6.5 * dt))
 	event_pulse = maxf(0.0, event_pulse - dt * 0.45)
@@ -245,11 +322,11 @@ func update_spatial_mix(walker_walking: bool, walker_pos: Vector3, active_view: 
 	if wind_lowpass:
 		var outdoor_cutoff := lerpf(WIND_PLATFORM_CUTOFF, WIND_OPEN_SKY_CUTOFF, open_sky_mix)
 		outdoor_cutoff *= time_wind_cutoff_scale * gust_freq_mod
-		var log_cutoff := lerpf(log(maxf(outdoor_cutoff, 280.0)), log(WIND_INDOOR_CUTOFF), interior_mix)
+		var log_cutoff := lerpf(log(maxf(outdoor_cutoff, 280.0)), log(WIND_INDOOR_CUTOFF + 180.0 * doorway), interior_mix)
 		wind_lowpass.cutoff_hz = clampf(exp(log_cutoff), 200.0, 1050.0)
 
 	var outdoor_wind_gain := lerpf(0.044, 0.064, open_sky_mix) * time_wind_gain_scale * gust_gain_mod
-	var wind_gain := (lerpf(outdoor_wind_gain, 0.011, interior_mix) if ambience_enabled else 0.0) * master_fade
+	var wind_gain := (lerpf(outdoor_wind_gain, 0.011 + 0.009 * doorway, interior_mix) if ambience_enabled else 0.0) * master_fade
 	wind_player.volume_db = _gain_to_db(wind_gain)
 
 	# 2. 车厢温暖木质底噪：踏入车厢后轻柔包裹
@@ -264,7 +341,26 @@ func update_spatial_mix(walker_walking: bool, walker_pos: Vector3, active_view: 
 
 	var outdoor_bgm_gain := lerpf(0.145, 0.105, open_sky_mix)
 	var bgm_gain := (lerpf(outdoor_bgm_gain, 0.235, smoothstep(0.05, 0.95, interior_mix)) if bgm_enabled else 0.0) * time_bgm_gain_scale * master_fade
-	bgm_player.volume_db = _gain_to_db(bgm_gain)
+	# 由提示音实测峰值驱动让位，短起音、慢恢复。乐曲始终沿原时间线播放。
+	var peak := _bus_peak(event_bus)
+	var target_duck := detail_mix * maxf(2.9 * smoothstep(-54.0, -23.0, peak), 1.1 * smoothstep(0.01, 0.08, train_rumble_gain))
+	var rate := 18.0 if target_duck > music_duck_db else 1.6
+	music_duck_db = lerpf(music_duck_db, target_duck, 1.0 - exp(-rate * dt))
+	var music_db := maxf(SILENT_DB, _gain_to_db(bgm_gain) - music_duck_db)
+	var mix_peak := _bus_peak(0)
+	if web_piano:
+		var level := db_to_linear(music_db) if bgm_enabled and not muted else 0.0
+		var sample_peak := float(web_piano.mix(level, bgm_lowpass.cutoff_hz))
+		if sample_peak < 0.0:
+			# Ogg decoding can be unavailable on older browsers. Keep one player only.
+			web_piano = null
+			_start_engine_piano()
+		elif sample_peak > 0.0:
+			mix_peak = maxf(mix_peak, linear_to_db(sample_peak))
+	if not web_piano:
+		bgm_player.volume_db = SILENT_DB if muted or not bgm_enabled else music_db
+	var meter_target := smoothstep(-61.0, -14.0, mix_peak)
+	mix_meter = lerpf(mix_meter, meter_target, 1.0 - exp(-dt * (22.0 if meter_target > mix_meter else 4.0)))
 
 	# 4. 极克制的站台暖音风铃点缀（仅在室外静谧片刻轻拂一缕微光）
 	_tick_micro_events(dt)
@@ -299,8 +395,20 @@ func update_train_motion(train_x: float, speed_mps: float, moving: bool, delta: 
 	var target_gain := 0.0
 	var target_pan := 0.0
 
+	if camera != null and is_instance_valid(camera) and camera.is_inside_tree():
+		var ear := camera.global_position
+		var right_axis := camera.global_basis.x
+		var nearest := 15.70 if ear.x - train_x > 8.07 else .44
+		var door_dir := ear.direction_to(Vector3(train_x + nearest, 12.33, 4.3))
+		var tower_dir := ear.direction_to(Vector3(18.5, 15.85, 3.85))
+		var pan_blend := 1. - exp(-6. * dt)
+		clock_pan.pan = lerpf(clock_pan.pan, .47 * detail_mix * right_axis.dot(tower_dir), pan_blend)
+		door_pan.pan = lerpf(door_pan.pan, .54 * detail_mix * right_axis.dot(door_dir), pan_blend)
+
 	if moving and not muted and ambience_enabled:
 		var proximity := clampf(1.0 - absf(train_x) / 56.0, 0.14, 1.0)
+		# A passenger travels with the wheelsets, irrespective of platform distance.
+		proximity = lerpf(proximity, 1., detail_mix * interior_mix)
 		var speed_factor := clampf(speed_mps / 8.5, 0.0, 1.0)
 		var space_scale := lerpf(1.0, 0.68, interior_mix) * lerpf(1.0, 1.18, viaduct_mix)
 		target_gain = 0.085 * proximity * pow(speed_factor, 0.78) * space_scale
@@ -323,7 +431,7 @@ func update_train_motion(train_x: float, speed_mps: float, moving: bool, delta: 
 	if rail_panner:
 		rail_panner.pan = train_pan
 	if rail_lowpass:
-		var rail_cut := lerpf(620.0, 320.0, interior_mix)
+		var rail_cut := lerpf(620.0, 320.0, interior_mix) + 95. * cab_mix
 		rail_lowpass.cutoff_hz = lerpf(rail_cut, 520.0, viaduct_mix * 0.5)
 
 
@@ -389,6 +497,7 @@ func play_clock_chime(is_half: bool) -> void:
 
 func toggle_mute() -> bool:
 	muted = not muted
+	_sync_channel_mutes()
 	if not muted and OS.has_feature("web"):
 		JavaScriptBridge.eval("window.unlockStationAudio && window.unlockStationAudio()")
 	return muted
@@ -398,6 +507,7 @@ func toggle_ambience() -> bool:
 	ambience_enabled = not ambience_enabled
 	if ambience_enabled and muted:
 		muted = false
+	_sync_channel_mutes()
 	if ambience_enabled and OS.has_feature("web"):
 		JavaScriptBridge.eval("window.unlockStationAudio && window.unlockStationAudio()")
 	return ambience_enabled
@@ -407,15 +517,51 @@ func toggle_bgm() -> bool:
 	bgm_enabled = not bgm_enabled
 	if bgm_enabled and muted:
 		muted = false
+	_sync_channel_mutes()
 	if bgm_enabled and OS.has_feature("web"):
 		JavaScriptBridge.eval("window.unlockStationAudio && window.unlockStationAudio()")
 	return bgm_enabled
+
+
+static func _bus_peak(index: int) -> float:
+	return maxf(AudioServer.get_bus_peak_volume_left_db(index, 0), AudioServer.get_bus_peak_volume_right_db(index, 0))
+
+
+func _sync_channel_mutes() -> void:
+	if not active:
+		return
+	# 只控制本场景的五条总线。静音也能截住正在响的钟声与混响，不重启循环。
+	for bus in [BUS_WIND, BUS_CABIN, BUS_RAIL, BUS_SFX]:
+		AudioServer.set_bus_mute(AudioServer.get_bus_index(bus), muted or (bus != BUS_SFX and not ambience_enabled))
+	_mute_revision += 1
+	if muted or not bgm_enabled:
+		# Let the player ramp down for two mix buffers before muting the bus.
+		bgm_player.volume_db = SILENT_DB
+		if web_piano:
+			web_piano.mix(0.0, bgm_lowpass.cutoff_hz)
+		_mute_piano_after_ramp(_mute_revision)
+	else:
+		AudioServer.set_bus_mute(AudioServer.get_bus_index(BUS_BGM), false)
+	if muted or not ambience_enabled:
+		for player in [brake_player, whoosh_player, micro_event_player]:
+			player.stop()
+	if muted:
+		for player in [chime_player, departure_player, door_player, clock_player]:
+			player.stop()
+
+
+func _mute_piano_after_ramp(revision: int) -> void:
+	await get_tree().create_timer(0.08).timeout
+	if revision == _mute_revision and (muted or not bgm_enabled):
+		AudioServer.set_bus_mute(AudioServer.get_bus_index(BUS_BGM), true)
 
 
 ## 为 HUD 动态声波柱提供平滑的音频活跃度（0.0 ~ 1.0）。
 func get_visualizer_level() -> float:
 	if not active or muted or (not ambience_enabled and not bgm_enabled):
 		return 0.0
+	if fine_detail:
+		return mix_meter
 	var base_level := 0.0
 	if ambience_enabled:
 		base_level += lerpf(0.32, 0.24, interior_mix) + open_sky_mix * 0.06
@@ -426,7 +572,14 @@ func get_visualizer_level() -> float:
 	return clampf(base_level * master_fade, 0.0, 1.0)
 
 
+func _exit_tree() -> void:
+	stop_all()
+
+
 func stop_all() -> void:
+	if web_piano:
+		web_piano.stop()
+		web_piano = null
 	for child in get_children():
 		if child is AudioStreamPlayer:
 			child.stop()

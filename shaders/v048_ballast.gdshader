@@ -4,6 +4,7 @@ render_mode world_vertex_coords;
 #include "v048_finish_details.gdshaderinc"
 
 // 轨道玄武岩道砟碎石着色器：强调灰蓝清脆岩石棱面、石缝暗部与矿物颗粒质感。
+uniform bool fine_detail = false;
 uniform bool fine_bed = false;
 uniform vec3 sun_from = vec3(-0.69, 0.45, -0.56);
 
@@ -17,6 +18,12 @@ float mineral_hash(vec3 cell) {
 void vertex() {
 	if (fine_bed) {
 		VERTEX.y = 10.514 + (VERTEX.y - 10.514) * 0.34;
+	}
+	if (fine_detail && !fine_bed) {
+		// Keep loose rock below the sleeper top, easing into the exposed bed.
+		float dx = abs(mod(VERTEX.x + 59.47, 0.54) - 0.27);
+		float over_wood = (1.0 - smoothstep(0.119, 0.160, dx)) * (1.0 - smoothstep(0.583, 0.62, abs(VERTEX.z - 5.605)));
+		VERTEX.y -= max(0.0, VERTEX.y - 10.566) * over_wood;
 	}
 	rock_position = VERTEX;
 	rock_custom = fine_bed ? vec3(0.24, 0.65, 0.42) : INSTANCE_CUSTOM.rgb;
@@ -67,6 +74,12 @@ void fragment() {
 		mineral += vec3(0.16, 0.11, 0.06) * pow(sun_facet, 2.2) * vert_ao;
 		mineral += vec3(0.12, 0.13, 0.16) * quartz;
 
+		if (fine_detail) {
+			float approach = abs(mod(rock_position.x + 59.47, 0.54) - 0.27);
+			float shade = 1.0 - smoothstep(0.123, 0.198, approach);
+			float rail = abs(abs(rock_position.z - 5.57) - 0.40);
+			ao *= (1.0 - 0.37 * shade) * (0.75 + 0.25 * smoothstep(0.04, 0.16, rail));
+		}
 		ALBEDO = mineral * ao;
 		ROUGHNESS = clamp(0.68 + 0.22 * rough_var - 0.12 * quartz - 0.08 * sky_facet, 0.48, 0.94);
 		SPECULAR = mix(0.26, 0.42, sky_facet);

@@ -2,6 +2,7 @@ shader_type spatial;
 
 #include "cloud_palette.gdshaderinc"
 #include "v048_finish_details.gdshaderinc"
+#include "v048_microfinish.gdshaderinc"
 #include "compat_color.gdshaderinc"
 
 uniform sampler2D metalwork : filter_linear_mipmap_anisotropic, repeat_disable;
@@ -129,7 +130,17 @@ void fragment() {
 		vec3 eye = normalize(mat3(INV_VIEW_MATRIX) * VIEW);
 		float facing = clamp(dot(world_normal, eye), 0.0, 1.0);
 		float height_map = dot(detail, vec3(-0.39, 0.82, -0.12));
-		NORMAL = finish_relief(VERTEX, normalize(NORMAL), 0.0034 * height_map + 0.00045 * grain);
+		float surface_relief = 0.0034 * height_map + 0.00045 * grain;
+		if (fine_detail) {
+			vec2 sheet = UV * vec2(side || roof ? 14.0 : 2.7, 2.5);
+			float polish = texture(finish_atlas, sheet * vec2(1.5, 5.5)).r - 0.5;
+			float enamel = texture(finish_atlas, sheet * 2.7).b - 0.5;
+			float seam = smoothstep(0.04, 0.56, detail.r);
+			ROUGHNESS += mix(enamel * 0.06, polish * 0.27, metal) + seam * 0.09;
+			CLEARCOAT_ROUGHNESS += 0.04 * enamel + 0.08 * seam;
+			surface_relief += mix(enamel * 0.000085, polish * 0.00019, metal);
+		}
+		NORMAL = finish_relief(VERTEX, normalize(NORMAL), surface_relief);
 		vec3 reflection_ray = reflect(-eye, world_normal);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 		vec3 detailed_normal = normalize(mat3(INV_VIEW_MATRIX) * NORMAL);

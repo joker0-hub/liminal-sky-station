@@ -289,18 +289,22 @@ def sync_output(output: Path, destination: Path) -> None:
             if not piece.is_file():
                 continue
             target = dst_chunks / piece.name
-            if not target.exists() or target.stat().st_size != piece.stat().st_size:
+            # The manifest keeps its name across versions, and even different
+            # builds can have the same byte count. Also repair corrupt cached chunks.
+            if not target.is_file() or target.read_bytes() != piece.read_bytes():
                 tmp = dst_chunks / (piece.name + ".tmp")
                 shutil.copy2(piece, tmp)
                 tmp.replace(target)
-        for stale in list(dst_chunks.iterdir()):
-            if stale.is_file() and stale.name not in expected_chunks:
-                stale.unlink()
 
     for file in sorted((p for p in output.iterdir() if p.is_file()), key=lambda path: path.name == "index.html"):
         replacement = destination / (file.name + ".tmp")
         shutil.copy2(file, replacement)
         replacement.replace(destination / file.name)
+
+    if src_chunks.is_dir():
+        for stale in list(dst_chunks.iterdir()):
+            if stale.is_file() and stale.name not in expected_chunks:
+                stale.unlink()
 
     # 清理旧版本遗留的超大单文件，避免混淆与占用仓库/部署空间
     for obsolete in ("index.wasm", "index.pck"):
@@ -318,6 +322,11 @@ def export(godot: Path, destination: Path) -> None:
             shutil.copytree(PROJECT / folder, staged_project / folder)
         for name in ("project.godot", "station.tscn", "export_presets.cfg"):
             shutil.copy2(PROJECT / name, staged_project / name)
+        # Store the original Ogg once in the Web pack. Both browser playback and
+        # the Godot fallback can decode these bytes, with no second network fetch.
+        piano = staged_project / "assets/audio/cabin_bgm_loop.ogg"
+        piano.rename(piano.with_suffix(".bin"))
+        piano.with_suffix(".ogg.import").unlink(missing_ok=True)
         optimize_geometry(scratch, staged_project)
         deduplicate_glb_textures(staged_project)
         tune_scene_imports(staged_project)

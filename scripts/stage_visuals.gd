@@ -920,19 +920,9 @@ static func _track_finish(source: BaseMaterial3D) -> ShaderMaterial:
 	return finish
 
 
-static func add_cloud_volume(target: Node3D) -> MeshInstance3D:
-	var web := OS.has_feature("web")
-	var data := read_json("res://assets/volume/cloud-web-v048.json" if web else "res://assets/volume/cloud-v048.json")
-	if data.is_empty():
-		push_error("v048 cloud texture metadata is missing")
-		return null
-	var dimensions: Array = data["dimensions"]
-	var width := int(dimensions[0])
-	var height := int(dimensions[1])
-	var depth := int(dimensions[2])
+static func _read_cloud_texture(path: String, width: int, height: int, depth: int) -> ImageTexture3D:
 	var stride := width * height * 2
-	var packed := FileAccess.get_file_as_bytes(
-		"res://assets/volume/cloud-web-v048.rg8.gz" if web else "res://assets/volume/cloud-relief-v048.rg8.gz")
+	var packed := FileAccess.get_file_as_bytes(path)
 	var voxel_bytes := packed.decompress(stride * depth, FileAccess.COMPRESSION_GZIP)
 	if voxel_bytes.size() != stride * depth:
 		push_error("v048 cloud volume could not be read")
@@ -946,13 +936,32 @@ static func add_cloud_volume(target: Node3D) -> MeshInstance3D:
 	if error != OK:
 		push_error("Could not upload v048 cloud volume. Error %s" % error)
 		return null
+	return field
 
+
+static func add_cloud_volume(target: Node3D) -> MeshInstance3D:
+	var web := OS.has_feature("web")
+	var data := read_json("res://assets/volume/cloud-web-v048.json" if web else "res://assets/volume/cloud-v048.json")
+	if data.is_empty():
+		push_error("v048 cloud texture metadata is missing")
+		return null
+	var dimensions: Array = data["dimensions"]
+	var width := int(dimensions[0])
+	var height := int(dimensions[1])
+	var depth := int(dimensions[2])
+	var field := _read_cloud_texture(
+		"res://assets/volume/cloud-web-v048.rg8.gz" if web else "res://assets/volume/cloud-relief-v048.rg8.gz",
+		width, height, depth)
+	if not field:
+		return null
+	var relief := _read_cloud_texture("res://assets/volume/cloud-billows.rg8.gz", 64, 64, 64)
 	var lower := vector(data["lower"])
 	var upper := vector(data["upper"])
 	var appearance := ShaderMaterial.new()
 	appearance.shader = CLOUDS
 	appearance.render_priority = -15
 	appearance.set_shader_parameter("cloud_field", field)
+	appearance.set_shader_parameter("billow_field", relief)
 	appearance.set_shader_parameter("cloud_min", lower)
 	appearance.set_shader_parameter("cloud_max", upper)
 	appearance.set_shader_parameter("authored_density_max", float(data["max_density"]))

@@ -17,6 +17,9 @@ const float WHEEL_CENTER_Y = 11.154;
 const float WHEEL_CENTER_Z = 5.570;
 const float WHEEL_RADIUS = 0.457;
 const float ROLL_RADIUS = 0.431;
+uniform bool fine_detail = false;
+// Measured on the four bogies of the current train-v048 GLB.
+const float CENTRES[8] = float[8](-10.950, -9.050, -1.480, 0.420, 4.310, 6.210, 13.780, 15.680);
 const float AXLE_X[8] = float[8](-5.070, -3.170, 6.308, 8.208, 10.190, 12.090, 15.980, 17.880);
 
 varying vec3 world_pos;
@@ -38,13 +41,14 @@ vec3 sample_sky_env(vec3 reflected) {
 void fragment() {
 	// 还原到列车静止基准坐标系，用于精确匹配 8 根轮轴圆心
 	vec3 local_pos = world_pos - vec3(train_travel_x, 0.0, 0.0);
-	float nearest_cx = AXLE_X[0];
+	float nearest_cx = fine_detail ? CENTRES[0] : AXLE_X[0];
 	float best_dx = abs(local_pos.x - AXLE_X[0]);
 	for (int i = 1; i < 8; i++) {
-		float d = abs(local_pos.x - AXLE_X[i]);
+		float centre = fine_detail ? CENTRES[i] : AXLE_X[i];
+		float d = abs(local_pos.x - centre);
 		if (d < best_dx) {
 			best_dx = d;
-			nearest_cx = AXLE_X[i];
+			nearest_cx = centre;
 		}
 	}
 

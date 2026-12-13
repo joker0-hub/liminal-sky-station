@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://b2h3vnlnl1cy2"
-path="res://.godot/imported/station-v048_长条椅_basecolor.jpg-34b37097f038b08b36ba7519501dd82e.ctex"
+path.s3tc="res://.godot/imported/station-v048_长条椅_basecolor.jpg-34b37097f038b08b36ba7519501dd82e.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "64f1c8eb38c10baee53ec9ccd68df660"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/v048/station-v048_长条椅_basecolor.jpg"
-dest_files=["res://.godot/imported/station-v048_长条椅_basecolor.jpg-34b37097f038b08b36ba7519501dd82e.ctex"]
+dest_files=["res://.godot/imported/station-v048_长条椅_basecolor.jpg-34b37097f038b08b36ba7519501dd82e.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0
