@@ -52,6 +52,27 @@ func run() -> void:
 		check(found, title)
 	check(detail._mechanism.size() == 8 and detail._lamp != null, "cab hands, controls and light")
 	check(detail._wind_materials.size() >= 4, "flowers, cloth and dust use passing air")
+	var life: Node3D = detail.platform_life.group
+	var additions := {}
+	for part in life.get_children():
+		if part is MultiMeshInstance3D:
+			var title := String(part.name).get_slice("_", 0)
+			additions[title] = additions.get(title, 0) + part.multimesh.instance_count
+			if title in ["Steam", "News"]:
+				check(part.material_override in detail._wind_materials, title + " shares station wind")
+	check(additions.get("News") == 2 and additions.get("Steam") == 1, "two folded newspapers and a hot cup")
+	check(additions.has_all(["Kiosk", "Counter", "EnamelSigns", "Office", "Parasol", "Cafe",
+			"Porcelain", "Binding", "Pages", "Post", "Letters"]), "complete east kiosk and reading corner")
+	var baked := false
+	for stone: ShaderMaterial in s.stone_surfaces.values():
+		var map := stone.get_shader_parameter("platform_bounce") as Texture2D
+		baked = baked or (map != null and map.get_width() == 4096 and map.get_height() == 310)
+	check(baked, "Cycles indirect and contact survey is bound")
+	check(s.world_env.fog_enabled and not s.world_env.ssr_enabled, "distance haze and single deck reflection")
+	check(s.get_node("SunAperture").layers == 8, "sun optics excluded from mirrored view")
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		check(s.framing.attributes == s.walker.eye.attributes and s.framing.attributes != null, "shared optical focus")
+		check(s.world_env.ssao_enabled and s.world_env.ssil_enabled, "contact and bounced light")
 	check(detail._dial_poses.size() == 2, "seconds subdial on both clock faces")
 	for tick in [0, 15, 30, 45, 60]:
 		detail.tick_clock(tick)
@@ -148,6 +169,27 @@ func run() -> void:
 		for wind in detail._wind_materials:
 			check(wind.get_shader_parameter("fine_air") == value, "air switch")
 		check(detail.enabled == value and detail._rivets.visible == value and a.fine_detail == value, "switch visuals and sound %s" % value)
+		check(life.visible == value and life.get_node("TicketOfficeLamp").is_visible_in_tree() == value,
+				"platform and lamp visibility")
+		var physics: PhysicsDirectSpaceState3D = s.get_world_3d().direct_space_state
+		for location: Vector3 in [Vector3(43.66,11.53,-2.02),Vector3(28.605,11.04,-1.52),Vector3(32.45,11.,-3.)]:
+			var query := PhysicsRayQueryParameters3D.create(location, location + Vector3.FORWARD)
+			var hit := physics.intersect_ray(query)
+			check((hit.get("collider") == life.get_node("Fixtures")) == value, "collision switch %s" % location)
+		var passage := PhysicsRayQueryParameters3D.create(Vector3(42.,11.,-1.81), Vector3(45.4,11.,-1.81))
+		check(physics.intersect_ray(passage).is_empty(), "passage between counter and bench")
+		var aisle := PhysicsShapeQueryParameters3D.new()
+		var capsule := CapsuleShape3D.new()
+		capsule.height = 1.58
+		capsule.radius = .205
+		aisle.shape = capsule
+		aisle.transform = Transform3D(Basis.IDENTITY, Vector3(42.,11.325,-1.82))
+		aisle.motion = Vector3(3.49,0,0)
+		check(physics.cast_motion(aisle)[0] >= .999, "full player capsule clears counter")
+		aisle.transform.origin = Vector3(43.66,11.325,-1.82)
+		aisle.motion = Vector3(0,0,-1.4)
+		var fraction := physics.cast_motion(aisle)[0]
+		check((fraction < .7) == value, "cannot enter closed ticket office")
 		for group in attachments:
 			check(group.visible == value, "%s visibility" % group.name)
 		for mat: ShaderMaterial in s.wheel_surfaces.values():
@@ -188,6 +230,7 @@ func run() -> void:
 			follows = follows and absf(s.framing.position.x - s.train.position.x - s.CAB_EYE.x) < .01
 	check(moved and follows and a.cab_mix > .98, "camera and interior follow the moving train")
 	check(is_equal_approx(detail._lamplight, 1.), "night instrument illumination")
+	check(s.optics._night_seconds > 1. and not s.get_node("SunAperture").visible, "moving night sky without sun halo")
 	check(s.doors_open and not s.train_in_motion and is_zero_approx(s.train.position.x), "night departure and return")
 	a.stop_all()
 	await create_timer(0.45).timeout

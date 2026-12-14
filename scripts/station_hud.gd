@@ -6,6 +6,7 @@ signal enter_requested
 signal shot_requested(index: int)
 signal walk_requested
 signal door_requested
+signal purchase_requested
 signal train_requested
 signal mute_requested
 signal ambience_requested
@@ -97,6 +98,7 @@ var walk_button: Button
 var reset_button: Button
 var door_button: Button
 var train_button: Button
+var purchase_button: Button
 var sound_dock: PanelContainer
 var mute_button: Button
 var sound_label: Label
@@ -130,7 +132,8 @@ func _ready() -> void:
 
 
 func _set_fonts() -> void:
-	sans = INTERFACE_REGULAR
+	sans = INTERFACE_REGULAR.duplicate()
+	sans.fallbacks = [preload("res://assets/fonts/booking.otf")]
 	bold = INTERFACE_BOLD
 
 
@@ -410,6 +413,14 @@ func _build_interface() -> void:
 	train_button.pressed.connect(func(): train_requested.emit())
 	bar.add_child(train_button)
 
+	purchase_button = _button("购票", 13)
+	purchase_button.name = "BookTicket"
+	purchase_button.add_theme_font_override("font",preload("res://assets/fonts/booking.otf"))
+	purchase_button.tooltip_text = "东端售票处  ·  F"
+	purchase_button.pressed.connect(func(): purchase_requested.emit())
+	_style_pill_button(purchase_button,true,true)
+	bar.add_child(purchase_button)
+
 	bar.add_child(_divider(16))
 
 	for mode_idx in TIME_LABELS.size():
@@ -573,7 +584,7 @@ func set_display(index: int, walking: bool, captured: bool) -> void:
 	elif captured:
 		hint.text = "WASD 步行  ·  鼠标环视  ·  E 开关车门  ·  N 切换时刻  ·  Esc 释放光标"
 	else:
-		hint.text = "1-5 机位  ·  Tab 步行  ·  E 车门  ·  T 进站  ·  N 时刻  ·  P 细节精修  ·  H 隐藏界面"
+		hint.text = "1-5 机位  ·  Tab 步行  ·  F 购票  ·  E 车门  ·  T 进站  ·  N 时刻  ·  P 细节精修  ·  H 隐藏界面"
 	for slot in shot_buttons.size():
 		_style_pill_button(shot_buttons[slot], slot == index, true)
 	walk_button.visible = can_walk

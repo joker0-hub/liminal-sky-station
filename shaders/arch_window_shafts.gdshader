@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, blend_add, cull_front, depth_draw_never, depth_test_disabled, fog_disabled, shadows_disabled;
 
 #include "volume_rays.gdshaderinc"
+#include "passing_light.gdshaderinc"
 
 uniform sampler2D depth_buffer : hint_depth_texture, filter_nearest;
 uniform vec3 volume_min;
@@ -61,7 +62,8 @@ void fragment() {
 	float alignment = dot(ray, sun_from);
 	float forward_scatter = smoothstep(-0.35, 0.92, alignment);
 	float end_on_fade = 1.0 - 0.58 * smoothstep(0.88, 0.995, alignment);
-	float breath = 0.94 + 0.06 * sin(TIME * 0.45 + box_world_position.x * 0.18);
+	vec3 through = origin + ray * mix(span.x,span.y,.42);
+	float breath = .48 * (1.-.76*passing_shadow(through,TIME));
 	float opacity = min(0.50, 1.0 - exp(-scattering * mix(0.38, 0.74, forward_scatter))) * end_on_fade * breath;
 	opacity *= mix(1.0, 1.24, dusk_blend) * mix(1.0, 0.05, night_blend);
 	if (opacity < 0.003) discard;

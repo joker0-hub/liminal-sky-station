@@ -3,6 +3,7 @@ render_mode cull_disabled;
 
 #include "v048_finish_details.gdshaderinc"
 #include "compat_color.gdshaderinc"
+#include "passing_light.gdshaderinc"
 
 uniform bool fine_detail = false;
 uniform sampler2D finish_atlas : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -88,7 +89,9 @@ void fragment() {
 		float resolved = 1.0 - smoothstep(0.16, 0.51, max(length(nx), length(ny)));
 		float bevel = smoothstep(7.0, 39.0, curvature) * resolved * edge_finish;
 		float groove = smoothstep(6.0, 32.0, -curvature) * resolved * edge_finish;
-		tone *= 1.0 + 0.17 * bevel - 0.15 * groove;
+		tone *= 1.0 + 0.112*bevel - 0.31*groove;
+		AO = 1.0 - .47*groove;
+		AO_LIGHT_AFFECT = .31;
 		ROUGHNESS *= 1.0 - 0.19 * bevel;
 	}
 	if (fine_detail && clock_face < 0.5) {
@@ -101,7 +104,10 @@ void fragment() {
 		float blue = smoothstep(.006,.062,base.b-base.r);
 		float far_lod = smoothstep(9.0,31.0,length(CAMERA_POSITION_WORLD-p));
 		tone *= vec3(1.0) + vec3(.14,.12,.085)*age*blue;
-		tone *= 1.0 - blue*foot*(.048+.08*max(0.0,-age));
+		tone *= 1.0 - foot*(.15+.08*max(0.0,-age));
+		tone *= shade_from_cloud(passing_shadow(p,TIME)*(1.-night_blend));
+		float overhead = max(0.,-world_normal.y);
+		tone *= mix(vec3(1.),vec3(.79,.85,.92),overhead*.58);
 		ROUGHNESS = clamp(ROUGHNESS+.039*layers.x+.067*far_lod+.029*foot,.16,1.0);
 	}
 	ALBEDO = min(base * tone, vec3(1.0));

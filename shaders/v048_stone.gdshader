@@ -3,6 +3,9 @@ shader_type spatial;
 #include "v048_finish_details.gdshaderinc"
 #include "v048_microfinish.gdshaderinc"
 #include "compat_color.gdshaderinc"
+#include "passing_light.gdshaderinc"
+
+uniform sampler2D platform_bounce : filter_linear_mipmap_anisotropic, repeat_disable;
 
 uniform sampler2D stone_color : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D stone_surface : filter_linear_mipmap_anisotropic, repeat_disable;
@@ -28,7 +31,7 @@ vec3 deck_reflection(vec2 screen_uv, vec2 ripples, float blur) {
 	adjacent += texture(reflected_scene, uv + offset * vec2(-1.0, 1.0)).rgb;
 	adjacent += texture(reflected_scene, uv + offset * vec2(1.0, -1.0)).rgb;
 	adjacent += texture(reflected_scene, uv - offset).rgb;
-	return center * 0.55 + adjacent * 0.1125;
+	return center * 0.30 + adjacent * 0.175;
 }
 
 void fragment() {
@@ -39,6 +42,17 @@ void fragment() {
 	vec3 incident = max(texture(stone_light, UV).rgb, vec3(0.0));
 	vec3 surface = texture(stone_surface, UV).rgb;
 	vec3 position = stone_world_position;
+	// World-space survey is independent of import batching, tangents and tile UVs.
+	vec2 survey = (position.xz + vec2(59.85,5.173)) / vec2(119.7,9.057);
+	vec4 lighting = texture(platform_bounce,survey);
+	float contact = mix(1., smoothstep(.015,1.,lighting.a), .84);
+	float eclipse = passing_shadow(position,TIME)*(1.-night_blend);
+	if (fine_detail) {
+		// Cycles indirect diffuse only. Real-time sunlight supplies the direct component.
+		vec3 bounce = lighting.rgb*lighting.rgb*.25;
+		incident = incident*.19 + bounce*1.06;
+		surface.g *= .42+.38*smoothstep(.54,.93,surface.g);
+	}
 	// Match the 140 by 10 slab grid. Leave the separate safety strip unaffected.
 	float seam = 0.0;
 	float rim = 0.0;
@@ -92,7 +106,7 @@ void fragment() {
 	NORMAL = finish_relief(VERTEX, normalize(NORMAL), 0.00088 * (grain + 0.34 * clusters) * mix(1.0, 0.45, wet));
 	float lobe = exp2((raking - 1.0) * mix(42.0, 76.0, wet)) * lamp_falloff;
 	vec3 raking_tint = mix(vec3(1.0, 0.74, 0.46), vec3(1.25, 0.64, 0.30), dusk_blend);
-	glow += raking_lamp_color * raking_tint * lobe * mix(0.14, 0.68, wet) * (1.0 - night_blend);
+	glow += raking_lamp_color * raking_tint * lobe * mix(0.039, 0.22, wet) * (1.0 - night_blend);
 	// Compatibility / WebGL 2 单网格最多 8 盏动态点光，用解析方式精确补齐 4 盏站台壁灯与穹顶走廊暖光，与 Forward+ 严格对齐
 	if (dusk_blend > 0.001 || night_blend > 0.001) {
 		float warm_factor = dusk_blend * 0.24 + night_blend * 1.0;
@@ -134,13 +148,13 @@ void fragment() {
 			filtered_finish_noise(ripple_a + vec3(5.3, 2.1, 9.0)) * 0.65 + filtered_finish_noise(ripple_b + vec3(3.7, 1.4, 6.2)) * 0.35
 		) - 0.5;
 		vec3 reflected = display_to_linear(deck_reflection(SCREEN_UV,
-			ripples * vec2(0.0048, 0.0085) * wet, 0.26 + surface.b * 3.2));
+			ripples * vec2(0.0048, 0.0085) * wet, 1.65 + surface.b * 5.4));
 		// 突出倒影中的暖灯与列车窗光（星夜下与 Forward+ 保持同样鲜明的鎏金暖光倒影）
 		float window_light = smoothstep(0.14, 0.64, reflected.r);
 		float warm_dominance = smoothstep(0.02, 0.26, reflected.r - reflected.b);
 		vec3 warm_boost = mix(vec3(1.38, 1.10, 0.84), vec3(1.92, 1.38, 0.82), night_blend * warm_dominance);
 		reflected *= mix(vec3(1.0), warm_boost, max(window_light * 0.72, warm_dominance * night_blend));
-		glow += reflected * fresnel * smoothstep(0.76, 0.98, normal_world.y);
+		glow += reflected * fresnel * (.24 + .17*wet) * smoothstep(0.76, 0.98, normal_world.y);
 	}
 	float albedo_scale = mix(0.72, 0.78, dusk_blend);
 	albedo_scale = mix(albedo_scale, 0.94, night_blend);
@@ -167,7 +181,7 @@ void fragment() {
 	vec3 glow = (incident * incident_tint + stone * floor_lift) * detail;
 	float lobe = exp2((raking - 1.0) * 36.0) * lamp_falloff;
 	vec3 raking_tint = mix(vec3(1.0), vec3(1.25, 0.72, 0.42), dusk_blend);
-	glow += raking_lamp_color * raking_tint * lobe * 0.92 * smoothstep(0.79, 0.98, raking) * (1.0 - night_blend);
+	glow += raking_lamp_color * raking_tint * lobe * 0.20 * smoothstep(0.79, 0.98, raking) * (1.0 - night_blend);
 	if (reflect_deck) {
 		float wet = smoothstep(0.0, 0.72, surface.g);
 		float fresnel_boost = mix(1.0, 1.68, night_blend) * mix(1.0, 1.15, dusk_blend);
@@ -175,12 +189,12 @@ void fragment() {
 		vec3 ripple_coords = position * vec3(9.5, 4.0, 18.0) + vec3(TIME * 0.32, 0.0, TIME * 0.19);
 		vec2 ripples = (vec2(filtered_finish_noise(ripple_coords),
 			filtered_finish_noise(ripple_coords + vec3(5.3, 2.1, 9.0))) - 0.5) * vec2(0.0045, 0.008) * wet;
-		vec3 reflected = deck_reflection(SCREEN_UV, ripples, 0.28 + surface.b * 3.1);
+		vec3 reflected = deck_reflection(SCREEN_UV, ripples, 1.75 + surface.b * 5.2);
 		if (night_blend > 0.001) {
 			float warm_sig = smoothstep(0.02, 0.32, reflected.r - reflected.b);
 			reflected *= mix(vec3(1.0), vec3(1.85, 1.36, 0.82), warm_sig * night_blend);
 		}
-		glow += reflected * fresnel;
+		glow += reflected * fresnel * (.24 + .17*wet);
 	}
 #endif
 	if (fine_detail) {
@@ -189,7 +203,14 @@ void fragment() {
 		float dry = 1.0 - smoothstep(0.08, 0.86, surface.g);
 		ALBEDO *= 1.0 + pores * (0.18 + 0.15 * dry);
 		ROUGHNESS = clamp(ROUGHNESS - pores * 0.16 * dry, 0.19, 0.78);
-		ALBEDO *= 1.0 - 0.14 * seam + 0.07 * rim;
+		ALBEDO *= (1.0 - 0.18*seam + 0.045*rim) * contact * shade_from_cloud(eclipse);
+		CLEARCOAT *= .27*contact;
+		CLEARCOAT_ROUGHNESS = max(.31,CLEARCOAT_ROUGHNESS);
+		SPECULAR = .235;
+		ROUGHNESS = clamp(ROUGHNESS+.125,.43,.89);
+		AO = .35+.65*contact;
+		AO_LIGHT_AFFECT = .36;
+		glow *= contact*(1.-.33*eclipse);
 		glow *= (0.94 + 0.06 * surface.g) * (1.0 - 0.15 * seam + 0.055 * rim);
 		NORMAL = finish_relief(VERTEX, normalize(NORMAL), pores * dry * 0.00048 - seam * 0.0014);
 	}

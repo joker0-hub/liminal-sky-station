@@ -30,6 +30,7 @@ var _original_view: Dictionary
 var _rivets: Node3D
 var _ironwork: Node3D
 var _waiting: Node3D
+var platform_life := preload("res://scripts/platform_life.gd").new()
 var _track: Node3D
 var _second_hands: MultiMesh
 var _dial_poses: Array[Transform3D] = []
@@ -109,6 +110,7 @@ func install(scene: Node3D, initial: bool) -> void:
 			_surfaces.append(rock)
 	_track = Kit.mount(scene.station, TRACK, "TrackFittings", 1 | Visuals.FloorReflection.PLATFORM_LAYER)
 	_waiting = Kit.mount(scene.station, WAITING, "WaitingArea", 1 | Visuals.FloorReflection.PLATFORM_LAYER)
+	platform_life.install(scene.station, 1 | Visuals.FloorReflection.PLATFORM_LAYER, _wind_materials)
 	for batch: MultiMeshInstance3D in _waiting.get_children():
 		if String(batch.name).begins_with("Bloom_"):
 			_wind_materials.append(batch.material_override)
@@ -179,6 +181,7 @@ func driving_instruments(metres_per_second: float, delta: float, light: float) -
 		_lamplight = light
 		_cab_finish.set_shader_parameter("lamplight", light)
 		_printing.set_shader_parameter("lamplight", light)
+		platform_life.set_lamplight(light)
 	if _speed == 0. and metres_per_second == 0. and _brake == 1. and _power == 0.:
 		return
 	# Follow actual motion. Pressure and current are visual approximations.
@@ -228,6 +231,7 @@ func apply(scene: Node3D, value: bool) -> void:
 	_rivets.visible = enabled
 	_ironwork.visible = enabled
 	_waiting.visible = enabled
+	platform_life.set_enabled(enabled)
 	_track.visible = enabled
 	_gear.visible = enabled
 	_cab.visible = enabled

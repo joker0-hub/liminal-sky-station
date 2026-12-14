@@ -44,6 +44,8 @@ var last_travel_delta := 0.0
 var reflecting := false
 var soundscape: Node
 var detail_pass := DetailPass.new()
+var optics := preload("res://scripts/station_optics.gd").new()
+var booking := preload("res://scripts/ticket_office.gd").new()
 var atmosphere: Node
 var metadata: Dictionary
 var walkable: Dictionary
@@ -64,9 +66,6 @@ var notice_sequence := 0
 var station_clock: StationClock
 var web_budget: WebRenderBudget
 var web_enter_callback: JavaScriptObject
-var opening_base_position := Vector3.ZERO
-var opening_base_rotation := Quaternion.IDENTITY
-var opening_elapsed := 0.0
 var camera_tween: Tween
 var last_hud_minute := -1
 
@@ -144,6 +143,9 @@ func _ready() -> void:
 	print("Loaded v048 station, railcars and distant scenery. Boarding animations ready: ", boarding_available)
 	var args := OS.get_cmdline_user_args()
 	detail_pass.install(self, not args.has("--original"))
+	optics.install(self)
+	booking.install(self)
+	hud.purchase_requested.connect(booking.purchase)
 	var time_arg := args.find("--time-mode")
 	if time_arg >= 0 and time_arg + 1 < args.size():
 		set_time_mode(TimeAtmosphere.parse_mode_name(args[time_arg + 1]), true, true)
@@ -160,8 +162,6 @@ func _ready() -> void:
 			# 趁静态 2K 封面遮挡期间，在月台机位预热所有着色器与平面反射 FBO，杜绝入站过场中段编译卡顿
 			await _warmup_platform_pipeline()
 		_pose_camera("viaduct")
-		opening_base_position = framing.position
-		opening_base_rotation = framing.quaternion
 		if OS.has_feature("web"):
 			await RenderingServer.frame_post_draw
 			web_enter_callback = JavaScriptBridge.create_callback(_enter_from_browser)
@@ -254,10 +254,9 @@ func _step_entrance_cinematic(delta: float) -> void:
 	var mid_rot := entrance_start_rot.slerp(look_quat, rot_blend_start)
 	framing.quaternion = mid_rot.slerp(target_rot, rot_blend_end).normalized()
 
-	# 视野呼吸感：穿行云海与拱顶时轻微舒展，落定月台时柔和收拢
+	# 镜头只做起点与终点间的过渡，避免靠近云层时先放大再收回。
 	var target_fov: float = target["fov"]
-	var fov_swell := sin(t * PI) * 8.0
-	framing.fov = lerpf(entrance_start_fov, target_fov, t) + fov_swell
+	framing.fov = lerpf(entrance_start_fov, target_fov, t)
 
 	# 使用零管线开销的 2D 暖金梦境光纱模拟穿过云雾光幕（不在过场中改 Environment 避免管线抖动）
 	var veil_pulse := sin(clampf((raw_t - 0.14) / 0.68, 0.0, 1.0) * PI)
@@ -602,30 +601,20 @@ func _process(delta: float) -> void:
 		soundscape.update_spatial_mix(walker.walking, walker.global_position, active_view, delta)
 		if hud:
 			hud.set_sound_level(soundscape.get_visualizer_level())
-	if opening_active and opening_base_position != Vector3.ZERO:
-		# 开场待机时采用极舒缓的电影航拍呼吸漂移，避免静态画面生硬
-		opening_elapsed += delta
-		var drift := Vector3(
-			sin(opening_elapsed * 0.19) * 1.25,
-			sin(opening_elapsed * 0.25 + 0.9) * 0.42,
-			cos(opening_elapsed * 0.16) * 0.72
-		)
-		var yaw_nudge := Quaternion(Vector3.UP, sin(opening_elapsed * 0.14) * 0.014)
-		var pitch_nudge := Quaternion(Vector3.RIGHT, cos(opening_elapsed * 0.21) * 0.006)
-		framing.position = opening_base_position + drift
-		framing.quaternion = (yaw_nudge * opening_base_rotation * pitch_nudge).normalized()
-	elif entrance_active:
+	# Let the clouds move independently of a stationary bridge camera.
+	if entrance_active:
 		_step_entrance_cinematic(delta)
 	elif active_view == 3 and not walker.walking and (not camera_tween or not camera_tween.is_valid()):
 		# 停留在车厢机位时，实时跟随列车驶入或驶离月台
 		var base_carriage := Visuals.vector(metadata["cameras"]["carriage"]["position"])
 		framing.position = Vector3(base_carriage.x + train.position.x, base_carriage.y, base_carriage.z)
-	if not opening_active and not entrance_active and active_view == 1 and get_window().has_focus():
+	if not opening_active and not entrance_active and active_view == 1 and get_window().has_focus() and not booking.visible:
 		var planar := Input.get_vector("walk_left", "walk_right", "walk_forward", "walk_back")
 		var vertical := float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
 		var movement := framing.basis * Vector3(planar.x, 0, planar.y) + Vector3.UP * vertical
 		if not movement.is_zero_approx():
 			_move_cloud_camera(movement.limit_length() * CLOUD_SPEED * delta)
+	optics.tick(self, delta)
 	if walker.walking and Input.mouse_mode != last_walk_mouse_mode:
 		_update_hud()
 	if reflection and not entrance_active:
@@ -643,6 +632,7 @@ func _notification(what: int) -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	optics.focus_at(self)
 	if walker.walking and walker.position.y < 7.5:
 		# A fall resets the interpolated camera at the spawn without recapturing the mouse.
 		_spawn_walker()
@@ -658,6 +648,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_finish_entrance_cinematic(false)
 			get_viewport().set_input_as_handled()
 		return
+	if booking.visible:
+		return
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var pointer: Vector2 = get_viewport().get_visible_rect().get_center() if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else event.position
+		if booking.at_window(pointer):
+			booking.purchase()
+			get_viewport().set_input_as_handled()
+			return
 	if active_view == 4 and _cab_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -680,6 +678,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_3, KEY_F3: select_view(2)
 		KEY_4, KEY_F4: select_view(3)
 		KEY_5: select_view(4)
+		KEY_F: booking.purchase()
 		KEY_TAB, KEY_W, KEY_A, KEY_S, KEY_D:
 			if (active_view == 0 or active_view == 3) and (not walker.walking or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED):
 				begin_walk()

@@ -106,12 +106,37 @@ vec3 milky_dust_stars(vec3 dir, float scale, float threshold, float sharpness) {
 	return tint * spark * mag;
 }
 
+// One short trail at a time, following a great circle in the sky.
+// With an irregular offset in each 90 s slot it can slip past unnoticed.
+uniform float sidereal_seconds = 0.;
+vec3 meteor(vec3 ray,float seconds) {
+	float slot = floor(seconds/90.);
+	vec3 seed = sky_hash33(vec3(slot+5.4,12.8,17.9));
+	float age = mod(seconds,90.) - (slot<.5 ? 14. : 8.+53.*seed.y);
+	float duration = 1.14+.53*seed.z;
+	if (age<=0. || age>=duration || ray.y<.10) return vec3(0.);
+	float a = slot<.5 ? .314 : seed.x*TAU;
+	float e = slot<.5 ? .494 : .39+.51*seed.y;
+	vec3 center = vec3(cos(a)*cos(e),sin(e),sin(a)*cos(e));
+	vec3 tangent = vec3(-sin(a),0.,cos(a));
+	vec3 down = cross(center,tangent);
+	vec3 along = normalize(tangent + down*(.25+.52*seed.z));
+	float t = age/duration;
+	float lateral = dot(ray,cross(center,along));
+	float trail = (t-.5)*.41 - atan(dot(ray,along),dot(ray,center));
+	float pulse = smoothstep(0.,.14,t)*(1.-smoothstep(.58,1.,t));
+	float kernel = exp(-abs(lateral)*1340.) * exp(-max(trail,0.)*26.) * smoothstep(-.002,0.,trail);
+	float head = exp(-length(vec2(lateral,trail))*395.);
+	return vec3(.84,.923,1.06)*pulse*(2.85*kernel+1.67*head);
+}
+
 void sky() {
 	vec3 ray = normalize(EYEDIR);
 	vec2 sky_uv = vec2(0.5 + atan(ray.x, -ray.z) / TAU, 0.5 - asin(clamp(ray.y, -1.0, 1.0)) / PI);
 	vec3 raw_map = textureLod(world_map, sky_uv, 0.0).rgb;
-	vec3 balance = mix(vec3(0.84, 0.94, 1.0), vec3(0.52, 0.78, 1.04), smoothstep(-0.08, 0.30, ray.y));
+	vec3 balance = mix(vec3(0.94, 1.02, 1.09), vec3(0.65, 0.88, 1.08), smoothstep(-0.08, 0.30, ray.y));
 	vec3 day_color = raw_map * balance * sky_energy;
+	day_color += vec3(.14,.208,.266)*exp(-abs(ray.y+.018)*4.45);
 	float alignment = dot(ray, sun_from);
 	// 柔和化太阳轮廓，并叠加密集日冕与宽幅桃金暮霞大气散射，消除硬白点感
 	float disc = smoothstep(0.999935, 0.999985, alignment);
@@ -132,7 +157,7 @@ void sky() {
 
 	// ===== 黄金暮光时刻（Golden Dusk）=====
 	if (dusk_blend > 0.001) {
-		vec3 sunset_dir = normalize(vec3(sun_from.x, 0.145, sun_from.z));
+		vec3 sunset_dir = normalize(vec3(-.74,.165,-.65));
 		float sun_align = dot(ray, sunset_dir);
 		float elev = clamp(ray.y, -0.25, 1.0);
 		float map_luma = clamp(dot(raw_map, vec3(0.2126, 0.7152, 0.0722)), 0.0, 2.0);
@@ -190,10 +215,15 @@ void sky() {
 		float sky_above = smoothstep(-0.03, 0.09, elev);
 
 		// 挺拔斜立的摄影级银河主干（同步精准覆盖全景云海、网页云海、桥拱与月台拱顶天穹）
+		// A single slow sidereal rotation carries the stars, dark lanes and nebula together.
+		float sidereal = mod(sidereal_seconds,3600.)*TAU/3600.;
+		float c = cos(sidereal);
+		float s = sin(sidereal);
+		vec3 stellar = vec3(c*ray.x-s*ray.z,ray.y,s*ray.x+c*ray.z);
 		vec3 gal_normal = normalize(vec3(-0.48, 0.34, 0.808));
-		float gal_lat = dot(ray, gal_normal);
+		float gal_lat = dot(stellar, gal_normal);
 		// 轻度弯曲银河脊线，使其形态更有机自然
-		float ridge_bend = (sky_fbm(ray * 3.4 + vec3(1.7, 0.9, 2.5)) - 0.5) * 0.085;
+		float ridge_bend = (sky_fbm(stellar * 3.4 + vec3(1.7, 0.9, 2.5)) - 0.5) * 0.085;
 		float lat = gal_lat + ridge_bend;
 
 		// 收束紧凑的银河轮廓：外星晕 -> 璀璨主干 -> 高亮银心
@@ -202,20 +232,20 @@ void sky() {
 		float core_band = exp(-lat * lat * 135.0);
 
 		// 各向同性高频破碎星团（强化细碎团簇反差，彻底消除“平滑白雾”观感）
-		float clump_coarse = sky_fbm(ray * 8.5 + vec3(3.1, 1.4, 5.2));
-		float clump_fine = sky_fbm(ray * 23.0 - vec3(6.2, 2.8, 1.9));
-		float clump_micro = sky_fbm(ray * 54.0 + vec3(9.4, 4.7, 3.3));
+		float clump_coarse = sky_fbm(stellar * 8.5 + vec3(3.1, 1.4, 5.2));
+		float clump_fine = sky_fbm(stellar * 23.0 - vec3(6.2, 2.8, 1.9));
+		float clump_micro = sky_fbm(stellar * 54.0 + vec3(9.4, 4.7, 3.3));
 		float star_clouds = smoothstep(0.30, 0.80, clump_coarse * 0.42 + clump_fine * 0.36 + clump_micro * 0.22);
 		star_clouds = pow(star_clouds, 1.35);
 
 		// 劈开银心的曲折星际暗尘裂谷与细密暗丝络（Dark Rift）
-		float rift_noise = sky_fbm(ray * 12.5 + vec3(5.8, 3.3, 8.1));
-		float rift_detail = sky_fbm(ray * 31.0 - vec3(1.5, 7.2, 4.4));
+		float rift_noise = sky_fbm(stellar * 12.5 + vec3(5.8, 3.3, 8.1));
+		float rift_detail = sky_fbm(stellar * 31.0 - vec3(1.5, 7.2, 4.4));
 		float rift_offset = (lat + (rift_noise - 0.5) * 0.11) * 13.5;
 		float rift_center = exp(-rift_offset * rift_offset);
 		float dark_rift = rift_center * smoothstep(0.24, 0.66, rift_noise * 0.55 + rift_detail * 0.45);
 		// 次级暗尘孔洞，让星团边缘呈碎裂绒毛感
-		float dust_web = smoothstep(0.46, 0.78, sky_fbm(ray * 28.0 + vec3(2.1, 8.7, 1.3))) * main_band * 0.52;
+		float dust_web = smoothstep(0.46, 0.78, sky_fbm(stellar * 28.0 + vec3(2.1, 8.7, 1.3))) * main_band * 0.52;
 		float total_dust = clamp(dark_rift * 0.88 + dust_web, 0.0, 0.92);
 
 		// 柔和的低空银心增亮（避免被 Bloom 冲成实心白雾球，保留每颗星团颗粒）
@@ -231,27 +261,28 @@ void sky() {
 		vec3 gal_glow = mix(nebula_outer, nebula_mid, smoothstep(0.14, 0.58, main_band * star_clouds));
 		gal_glow = mix(gal_glow, nebula_core, smoothstep(0.26, 0.84, core_band * clump_fine));
 		night_color *= (1.0 - dark_rift * main_band * 0.65 * sky_above);
-		night_color += gal_glow * visible_nebula * sky_above * 0.64;
+		night_color += gal_glow * visible_nebula * sky_above * 0.53;
 
 		// 银河主角：五层超高密度钻石微星尘瀑布（在星团亮区爆发、在暗尘裂隙隐没，真正如定调图般璀璨！）
 		float dust_star_mask = (outer_band * 0.42 + main_band * 1.45 + core_band * 2.05)
 			* mix(0.32, 1.55, star_clouds) * (1.0 - total_dust * 0.86) * sky_above;
 		if (outer_band > 0.025) {
 			vec3 gal_sparks = vec3(0.0);
-			gal_sparks += milky_dust_stars(ray, 145.0, 0.82, 155.0) * 1.65;
-			gal_sparks += milky_dust_stars(ray, 245.0, 0.76, 150.0) * 1.45;
-			gal_sparks += milky_dust_stars(ray, 380.0, 0.70, 140.0) * 1.25;
-			gal_sparks += milky_dust_stars(ray, 540.0, 0.66, 130.0) * 1.05 * (0.35 + 0.65 * main_band);
-			gal_sparks += milky_dust_stars(ray, 740.0, 0.64, 120.0) * 0.85 * core_band;
-			night_color += gal_sparks * dust_star_mask * core_lift;
+			gal_sparks += milky_dust_stars(stellar, 145.0, 0.82, 155.0) * 1.65;
+			gal_sparks += milky_dust_stars(stellar, 245.0, 0.76, 150.0) * 1.45;
+			gal_sparks += milky_dust_stars(stellar, 380.0, 0.70, 140.0) * 1.25;
+			gal_sparks += milky_dust_stars(stellar, 540.0, 0.66, 130.0) * 1.05 * (0.35 + 0.65 * main_band);
+			gal_sparks += milky_dust_stars(stellar, 740.0, 0.64, 120.0) * 0.85 * core_band;
+			night_color += gal_sparks * dust_star_mask * core_lift * .71;
 		}
 
 		// 全天满天精细璀璨繁星（针尖锐利、大小错落，衬托深蓝夜空与银河）
 		vec3 stars = vec3(0.0);
-		stars += star_layer(ray, 64.0, 0.930, 175.0, 1.4) * 2.25;
-		stars += star_layer(ray, 122.0, 0.888, 195.0, 1.9) * 1.45;
-		stars += star_layer(ray, 215.0, 0.845, 205.0, 2.3) * (0.68 + 1.55 * main_band);
-		night_color += stars * smoothstep(-0.01, 0.12, elev);
+		stars += star_layer(stellar, 64.0, 0.930, 175.0, 1.4) * 2.25;
+		stars += star_layer(stellar, 122.0, 0.888, 195.0, 1.9) * 1.45;
+		stars += star_layer(stellar, 215.0, 0.845, 205.0, 2.3) * (0.68 + 1.55 * main_band);
+		night_color += stars * smoothstep(-0.01, 0.12, elev)*.87;
+		if (!AT_CUBEMAP_PASS) night_color += meteor(ray,sidereal_seconds);
 
 		// 纤细清冷的银白新月（精准落在月台左侧云海高空，尺寸精致克制）
 		vec3 moon_dir = normalize(vec3(-0.818, 0.248, 0.520));

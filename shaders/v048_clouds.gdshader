@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_front, depth_draw_never, depth_test_disabled, fog_disabled, shadows_disabled;
 
 #include "cloud_palette.gdshaderinc"
+#include "passing_light.gdshaderinc"
 #include "volume_rays.gdshaderinc"
 #include "compat_color.gdshaderinc"
 
@@ -60,84 +61,89 @@ void fragment() {
 	float end = min(interval.y, opaque_distance(depth_buffer, SCREEN_UV, INV_PROJECTION_MATRIX) - 0.05);
 	if (end <= start) discard;
 
-	float stride = max(0.38, (end - start) / float(march_steps));
-	// A fixed spatial offset breaks up long parallel steps without temporal noise.
-	float dither = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
-	float distance_along_ray = start + stride * (0.17 + 0.66 * dither);
-	vec3 inverse_span = 1.0 / (cloud_max - cloud_min);
-	vec3 uvw = (origin + distance_along_ray * ray - cloud_min) * inverse_span;
-	vec3 uv_step = ray * stride * inverse_span;
-	float absorption = authored_density_max * extinction * stride;
-	float transmission = 1.0;
-	float illumination = 0.0;
-	float elevation = 0.0;
-	vec3 weighted_pos = vec3(0.0);
-	// 在循环外计算时间相位，循环内改用零三角函数的轻量折线波，保障 WebGL 2 高帧率
-	float drift_t = TIME * 0.022;
-	float gust_t = TIME * 0.014;
-	vec3 global_sway = vec3(sin(TIME * 0.09) * 0.008, sin(TIME * 0.065) * 0.005, cos(TIME * 0.08) * 0.007);
-	// Advection in the same frame as the VDB, with a slower upper layer.
-	vec3 billow_scale = (cloud_max - cloud_min) / vec3(24.0, 33.0, 24.0);
-	vec3 billow_wind = vec3(-9.0, 0.0, 4.0) * (TIME / 3600.0);
-	for (int step_index = 0; step_index < march_steps; step_index++) {
-		if (distance_along_ray > end || transmission < 0.009) break;
-		float edge_fade = smoothstep(0.0, 0.10, min(min(uvw.x, 1.0 - uvw.x), min(uvw.z, 1.0 - uvw.z)));
-		float wave_x = abs(fract(uvw.z * 1.15 + drift_t) - 0.5) * 4.0 - 1.0;
-		float wave_z = abs(fract(uvw.x * 1.05 - gust_t) - 0.5) * 4.0 - 1.0;
-		vec3 sample_uvw = uvw + (global_sway + vec3(wave_x * 0.009, (wave_x + wave_z) * 0.003, wave_z * 0.008)) * edge_fade;
-		vec2 folds = vec2(0.0);
-		if (fine_detail && uvw.y > 0.24) {
-			float crest = edge_fade * smoothstep(0.24, 0.60, uvw.y) * (1.0 - smoothstep(0.88, 1.0, uvw.y));
-			vec3 coordinates = sample_uvw * billow_scale + billow_wind;
-			folds = (textureLod(billow_field, coordinates, 0.0).rg - 0.5) * crest;
-			sample_uvw.y -= 0.143 * folds.x;
+	// Samples start close together and spread gradually. The location of each
+	// sample is independent of where the ray hits a pier or exits the volume.
+	float steps = float(march_steps);
+	float near_stride = 16. / steps;
+	float growth = exp2(6.6 / steps);
+	float stride = near_stride;
+	float distance_along_ray = start;
+	vec3 inverse_span = 1. / (cloud_max-cloud_min);
+	vec3 sun = normalize(mix(vec3(-.69,.45,-.56),vec3(-.74,.165,-.65),dusk_blend));
+	sun = normalize(mix(sun,vec3(-.818,.242,.522),night_blend));
+	// Very slow lateral advection. No rocking of the entire cloud volume.
+	vec3 drift = vec3(-11.,0.,5.)*(TIME/3600.);
+	vec3 breeze = vec3(-19.,1.,27.)*(TIME/3600.);
+	float transmittance = 1.;
+	float radiance = 0.;
+	float fog_share = 0.;
+	float air_share = 0.;
+	float shade_share = 0.;
+	float jitter = fract(52.9829189*fract(dot(FRAGCOORD.xy,vec2(.06711056,.00583715))));
+	for (int i=0;i<march_steps;i++) {
+		if (distance_along_ray >= end || transmittance < .008) break;
+		float step_size = min(stride,end-distance_along_ray);
+		float travel = distance_along_ray + step_size*(.5+(jitter-.5)*.29);
+		vec3 wp = origin + travel*ray;
+		vec3 uvw = (wp-cloud_min)*inverse_span;
+		float edge = smoothstep(.0,.09,min(min(uvw.x,1.-uvw.x),min(uvw.z,1.-uvw.z)));
+		float crown = edge*smoothstep(.27,.64,uvw.y)*(1.-smoothstep(.88,1.,uvw.y));
+		vec2 folds = vec2(0.);
+		float veil = 0.;
+		if (fine_detail && crown > .001) {
+			vec3 st = wp/vec3(29.,25.,34.)+drift;
+			vec2 large = textureLod(billow_field,st,0.).rg-.5;
+			vec2 small = textureLod(billow_field,st*2.41+breeze,0.).rg-.5;
+			folds = (large+.46*small)*crown;
+			uvw += crown*vec3(.007*large.x,-.077*large.x-.027*small.x,.008*large.y);
+			// Wisps occupy the individual spaces between piers. Their altitude
+			// and thickness come from a 3D field instead of a luminous ribbon.
+			if (wp.y > -.8 && abs(wp.z)<24. && abs(wp.x)<75.) {
+				vec2 stream = textureLod(billow_field,wp/vec3(34.,15.,29.)+breeze,0.).rg;
+				float beneath = (1.-smoothstep(5.,22.,abs(wp.z-1.))) * (1.-smoothstep(54.,75.,abs(wp.x)));
+				float level = wp.y - (1.6 + stream.r*1.8 + .65*small.x);
+				veil = .032*beneath*exp2(-.674*level*level)*smoothstep(.40,.81,stream.r+.19*small.x);
+				veil *= smoothstep(-.8,.27,wp.y)*(1.-smoothstep(5.1,7.32,wp.y));
+			}
 		}
-		vec2 data = textureLod(cloud_field, sample_uvw, 0.0).rg;
-		data.r *= 1.0 + 0.28 * folds.x;
-		data.g = clamp(data.g + 0.45 * folds.y + 0.18 * folds.x, 0.0, 1.0);
-		if (data.r > 0.0) {
-			float contribution = transmission * (1.0 - exp(-data.r * absorption));
-			illumination += contribution * data.g;
-			elevation += contribution * uvw.y;
-			weighted_pos += contribution * (origin + distance_along_ray * ray);
-			transmission -= contribution;
+		vec2 data = textureLod(cloud_field,uvw,0.).rg;
+		float density = max(0.,data.r*(1.+.34*folds.x));
+		if (density+veil > .00006) {
+			float optical = (density+veil)*authored_density_max*extinction*step_size;
+			float weight = transmittance*(1.-exp(-optical));
+			float shelter = textureLod(cloud_field,uvw+sun*inverse_span*2.8,0.).r;
+			float sky = smoothstep(-3.6,6.45,wp.y);
+			float lighting = mix(.37+.25*sky,data.g,smoothstep(.001,.098,density));
+			lighting = .09+.729*lighting+.133*sky-.227*shelter+.189*folds.y+.085*folds.x;
+			if (fine_detail && density>.012 && crown>.025) {
+				vec2 grain = textureLod(billow_field,wp/vec3(9.,11.,12.)+breeze,0.).rg-.5;
+				lighting += (.069*grain.r+.058*grain.g)*crown;
+			}
+			float shadow = passing_shadow(wp,TIME)*(1.-night_blend);
+			float mist = veil/(density+veil);
+			// Scatter and absorb at the sample, before summing along the ray.
+			// An averaged world position can cross voids and paint false rings.
+			radiance += weight*clamp(mix(lighting,.474+.079*sky,mist)-.058*shadow,0.,1.);
+			fog_share += weight*mist;
+			air_share += weight*(1.-exp(-travel*.007));
+			shade_share += weight*shadow;
+			transmittance -= weight;
 		}
-		distance_along_ray += stride;
-		uvw += uv_step;
+		distance_along_ray += step_size;
+		stride *= growth;
 	}
-	float alpha = 1.0 - transmission;
-	if (alpha < 0.002) discard;
-	float sky_fill = smoothstep(0.27, 0.94, elevation / alpha);
-	float tone = clamp(1.28 * illumination / alpha + 0.105 * sky_fill - 0.13, 0.0, 1.0);
-	vec3 cloud_pos = weighted_pos / alpha;
-	if (fine_detail) {
-		// Keep distant clouds quiet. Bring broken light to nearby edges only.
-		vec3 surface = (cloud_pos - cloud_min) * inverse_span + global_sway;
-		vec3 ripple = surface * billow_scale * 2.3 + 2.0 * billow_wind;
-		vec2 highlight = textureLod(billow_field, ripple, 0.0).rg - 0.5;
-		float near_field = 1.0 - smoothstep(40.0, 90.0, length(cloud_pos - origin));
-		float shade = exp(-0.022 * pow(abs(cloud_pos.z - 2.5), 2.0)) * (1.0 - smoothstep(47.0, 60.0, abs(cloud_pos.x - 4.0)));
-		tone = clamp(tone + (0.085 * highlight.y + 0.055 * highlight.x) * near_field - 0.08 * shade * (1.0 - night_blend), 0.0, 1.0);
-	}
-	vec3 color = cloud_color(tone) * (1.10 + 0.32 * tone) * brightness;
-	if (dusk) {
-		color *= mix(vec3(0.99, 0.97, 0.96), vec3(0.98, 0.86, 0.74), smoothstep(0.35, 0.92, tone));
-	}
-	if (dusk_blend > 0.001) {
-		vec3 dusk_col = dusk_cloud_color(tone) * (1.02 + 0.24 * tone) * brightness;
-		color = mix(color, dusk_col, dusk_blend);
-	}
-	if (night_blend > 0.001) {
-		vec3 night_col = night_cloud_color(tone) * (0.95 + 0.30 * tone) * brightness;
-		// 车站穹顶与桥拱暖灯对贴近桥梁下方薄雾云层的柔和琥珀漫反射
-		float dx = max(abs(cloud_pos.x - 4.0) - 46.0, 0.0);
-		float dz = abs(cloud_pos.z - 0.5);
-		float dy = max(10.5 - cloud_pos.y, 0.0);
-		float bridge_prox = exp(-(dx * dx * 0.0022 + dz * dz * 0.0085 + dy * dy * 0.011));
-		float hall_prox = exp(-((cloud_pos.x - 14.0) * (cloud_pos.x - 14.0) * 0.0018 + dz * dz * 0.012 + dy * dy * 0.014));
-		night_col += vec3(0.62, 0.34, 0.11) * (bridge_prox * 0.38 + hall_prox * 0.52);
-		color = mix(color, night_col, night_blend);
-	}
+	float alpha = 1.-transmittance;
+	if (alpha<.002) discard;
+	float tone = clamp(radiance/alpha,0.,1.);
+	vec3 color = cloud_color(tone)*brightness*(1.13+.10*tone);
+	color = mix(color,vec3(.635,.756,.948),.17);
+	vec3 sunset = mix(dusk_cloud_color(tone),vec3(.73,.398,.386),.21);
+	color = mix(color,sunset*brightness*1.065,dusk_blend);
+	color = mix(color,night_cloud_color(tone)*brightness*1.096,night_blend);
+	vec3 air = mix(vec3(.71,.802,.991),vec3(.838,.525,.478),dusk_blend);
+	air = mix(air,vec3(.068,.114,.218),night_blend);
+	color = mix(color,air,(.325*air_share+.31*fog_share)/alpha);
+	color *= mix(vec3(1.),vec3(.925,.956,1.),shade_share/alpha);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	color = linear_to_display(color);
 #endif

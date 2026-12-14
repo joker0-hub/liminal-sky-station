@@ -15,6 +15,7 @@ uniform bool dusk = false;
 uniform float dusk_blend = 0.0;
 uniform float night_blend = 0.0;
 varying float cloud_position_z;
+varying vec3 sky_location;
 
 float card_hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -41,6 +42,7 @@ void vertex() {
 		world_pos = shifted_world;
 	}
 	cloud_position_z = world_pos.z;
+	sky_location = world_pos;
 }
 
 void fragment() {
@@ -118,6 +120,11 @@ void fragment() {
 		}
 		color = mix(color, night_col, night_blend);
 	}
+	vec3 horizon = mix(vec3(.58,.743,1.04),vec3(1.,.495,.324),dusk_blend);
+	horizon = mix(horizon,vec3(.047,.10,.222),night_blend);
+	float dist = length(sky_location-CAMERA_POSITION_WORLD);
+	float air = mix(.055,.182,smoothstep(97.,415.,dist));
+	color = mix(color,horizon,air*(sunlit_cloud ? .86 : 1.24));
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	color = linear_to_display(color);
 #endif

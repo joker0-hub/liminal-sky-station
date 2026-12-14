@@ -4,6 +4,7 @@ shader_type spatial;
 #include "v048_finish_details.gdshaderinc"
 #include "v048_microfinish.gdshaderinc"
 #include "compat_color.gdshaderinc"
+#include "passing_light.gdshaderinc"
 
 uniform sampler2D metalwork : filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D paint_radiance : filter_linear, repeat_enable;
@@ -17,12 +18,14 @@ instance uniform int cabin_end_panels = 0;
 const vec3 CABIN_LOWER_PANEL = vec3(0.033, 0.0676, 0.133);
 const vec3 CABIN_BRASS_STRIP = vec3(0.634, 0.390, 0.146);
 varying float railway_height;
+varying vec3 rail_position;
 varying float railway_width_position;
 varying vec3 paint_coordinates;
 
 void vertex() {
 	vec3 world_position = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	railway_height = world_position.y;
+	rail_position = world_position;
 	railway_width_position = world_position.z;
 	paint_coordinates = VERTEX;
 }
@@ -118,6 +121,9 @@ void fragment() {
 		blue_tone = mix(blue_tone, vec3(0.50, 0.56, 0.65), top * 0.86);
 		vec3 metal_tone = mix(vec3(1.0), vec3(1.65, 1.78, 1.85), outward);
 		ALBEDO = min(paint * mix(mix(blue_tone, cream_tone, cream), metal_tone, metal), vec3(1.0));
+		if (fine_detail && !cabin_finish) {
+			ALBEDO *= shade_from_cloud(passing_shadow(rail_position,TIME)*(1.-night_blend));
+		}
 		float roof_finish = dusk && roof ? 0.048 : 0.0;
 		ROUGHNESS = mix(mix(0.255, 0.315, cream) + roof_finish + 0.078 * grain, 0.27, metal);
 		METALLIC = mix(0.29, 0.15, cream) + 0.53 * metal;

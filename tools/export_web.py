@@ -92,6 +92,11 @@ def limit_textures(staged_project: Path) -> None:
             settings = _set_import_param(settings, "process/size_limit", "768")
             settings = _set_import_param(settings, "compress/mode", "1")
             settings = _set_import_param(settings, "compress/lossy_quality", "0.88")
+        elif name in ("wood_table_001_diff_1k.jpg", "wood_table_001_rough_1k.jpg", "blue_metal_plate_rough_1k.jpg"):
+            # Compress the photographic maps only. Preserve fine ticket type
+            # and the linear irradiance / contact channels losslessly.
+            settings = _set_import_param(settings, "compress/mode", "1")
+            settings = _set_import_param(settings, "compress/lossy_quality", "0.88")
         elif name in ("station-hall-radiance.webp", "station-satin-gold.png"):
             settings = _set_import_param(settings, "compress/mode", "1")
             settings = _set_import_param(settings, "compress/lossy_quality", "0.88")
@@ -319,7 +324,10 @@ def export(godot: Path, destination: Path) -> None:
         staged_project = scratch / "project"
         staged_project.mkdir()
         for folder in ("assets", "scripts", "shaders", "web"):
-            shutil.copytree(PROJECT / folder, staged_project / folder)
+            # The Web preset excludes the retired TTF. Avoid importing it
+            # into the temporary project alongside the two active OTF faces.
+            ignore = shutil.ignore_patterns("liminal-sans.ttf", "liminal-sans.ttf.import")
+            shutil.copytree(PROJECT / folder, staged_project / folder, ignore=ignore)
         for name in ("project.godot", "station.tscn", "export_presets.cfg"):
             shutil.copy2(PROJECT / name, staged_project / name)
         # Store the original Ogg once in the Web pack. Both browser playback and

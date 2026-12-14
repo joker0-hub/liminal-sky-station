@@ -3,6 +3,10 @@ shader_type spatial;
 #include "v048_finish_details.gdshaderinc"
 #include "v048_microfinish.gdshaderinc"
 
+#include "passing_light.gdshaderinc"
+uniform float dusk_blend = 0.;
+uniform float night_blend = 0.;
+varying vec3 platform_position;
 uniform bool wooden_slats = false;
 varying vec3 local_normal;
 
@@ -20,6 +24,7 @@ varying vec3 generated_position;
 
 void vertex() {
 	local_normal = NORMAL;
+	platform_position = (MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
 	generated_position = (VERTEX - generated_origin) / max(generated_size, vec3(0.0001));
 }
 
@@ -50,6 +55,8 @@ void fragment() {
 		float haze = texture(finish_atlas, pos.xy*vec2(.73,1.25)+pos.z*.15).b - .5;
 		vec3 light_wash = vec3(1.0) + vec3(.17,.11,.09)*haze;
 		ALBEDO *= mix(vec3(1.0),light_wash,brown);
+		ALBEDO *= shade_from_cloud(passing_shadow(platform_position,TIME)*(1.-night_blend));
+		ALBEDO *= mix(.68,1.,smoothstep(10.512,10.648,platform_position.y));
 		ALBEDO *= 1.0 + .11*use_mask*brown;
 		ALBEDO *= 1.0 + figure * (wooden_slats ? 0.48 : 0.31);
 		ROUGHNESS = clamp(ROUGHNESS - figure * 0.36 - use_mask*.075 - (1.0 - brown) * 0.08, 0.21, 0.82);

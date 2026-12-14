@@ -327,7 +327,7 @@ func _install_night_hall_glow(root: Node3D) -> void:
 		var lamp := OmniLight3D.new()
 		lamp.name = "NightHallWarmth_%02d" % (i + 1)
 		lamp.position = positions[i]
-		lamp.light_color = Color("#ff9838")
+		lamp.light_color = Color("#ffb05e")
 		lamp.light_energy = 0.0
 		# 压低镜面反射高光，彻底避免在湿青石板中央产生突兀的圆形点光源高光斑
 		lamp.light_specular = 0.03
@@ -365,20 +365,20 @@ func _apply_lights() -> void:
 					light.basis = Basis.looking_at(-dir, Vector3.UP)
 				else:
 					light.basis = rec["basis"]
-				var col := base_c.lerp(Color("#ff8a3e"), d).lerp(Color("#6b97e8"), n)
-				var e_mul := 1.0 * day_w + 1.12 * d + 0.095 * n
+				var col := base_c.lerp(Color("#ffb475"), d).lerp(Color("#6b97e8"), n)
+				var e_mul := 1.0 * day_w + 1.025 * d + 0.133 * n
 				light.light_color = col
 				light.light_energy = base_e * e_mul
 				light.light_specular = float(rec["specular"]) * (1.0 * day_w + 1.0 * d + 0.16 * n)
-				light.light_volumetric_fog_energy = float(rec["volumetric"]) * (1.0 * day_w + 1.42 * d + 0.05 * n)
+				light.light_volumetric_fog_energy = float(rec["volumetric"]) * (1.0 * day_w + 1.17 * d + 0.05 * n)
 
 			"sky_fill":
-				var col := base_c.lerp(Color("#9668d4"), d).lerp(Color("#2d53a8"), n)
+				var col := base_c.lerp(Color("#b991cd"), d).lerp(Color("#2d53a8"), n)
 				light.light_color = col
 				light.light_energy = base_e * (1.0 * day_w + 0.84 * d + 0.26 * n)
 
 			"cloud_bounce":
-				var col := base_c.lerp(Color("#ff8440"), d).lerp(Color("#32529a"), n)
+				var col := base_c.lerp(Color("#fba775"), d).lerp(Color("#32529a"), n)
 				light.light_color = col
 				light.light_energy = base_e * (1.0 * day_w + 1.08 * d + 0.12 * n)
 
@@ -456,8 +456,8 @@ func _apply_lights() -> void:
 				light.light_color = col
 
 	# 穹顶大厅暖金核心泛光（Forward+ 晴昼为 0 保持原版；Compatibility 晴昼以极轻柔暖补替代原 7 盏穹顶灯，星夜饱满）
-	var hall_glow_e := (0.0 if _is_forward else 0.46) * day_w + (1.15 if _is_forward else 1.85) * d + (6.2 if _is_forward else 8.2) * n
-	var hall_glow_col := Color("#ffd4a2").lerp(Color("#ffaa52"), d).lerp(Color("#ff9838"), n)
+	var hall_glow_e := (0.0 if _is_forward else 0.46) * day_w + (1.15 if _is_forward else 1.85) * d + (4.15 if _is_forward else 6.35) * n
+	var hall_glow_col := Color("#ffd4a2").lerp(Color("#ffaa52"), d).lerp(Color("#ffb05e"), n)
 	for i in _night_hall_lights.size():
 		var lamp := _night_hall_lights[i]
 		if is_instance_valid(lamp):
@@ -478,12 +478,12 @@ func _apply_environment() -> void:
 	var dusk_amb_col := Color("#825a8c")
 	var night_amb_col := Color("#1a3573")
 	if fine_light:
-		dusk_amb_col = Color("#877195")
-		night_amb_col = Color("#344c82")
+		dusk_amb_col = Color("#ae95af")
+		night_amb_col = Color("#5576a3")
 	var amb_col := base_amb_col.lerp(dusk_amb_col, d).lerp(night_amb_col, n)
 
 	var base_amb_e: float = _env_base["ambient_energy"]
-	var amb_e := base_amb_e * (1.0 * day_w + 0.78 * d + 0.28 * n)
+	var amb_e := base_amb_e * (1.0 * day_w + 0.88 * d + 0.35 * n)
 
 	_world_env.ambient_light_color = amb_col
 	_world_env.ambient_light_energy = amb_e
@@ -492,10 +492,14 @@ func _apply_environment() -> void:
 	_world_env.tonemap_exposure = base_exp * (1.0 * day_w + 1.02 * d + 1.03 * n)
 
 	var base_sat: float = _env_base["saturation"]
-	_world_env.adjustment_saturation = base_sat + d * (.038 if fine_light else .08) + n * (.046 if fine_light else .07)
+	_world_env.adjustment_saturation = base_sat + d * .009 + n * .018
 
 	var base_con: float = _env_base["contrast"]
-	_world_env.adjustment_contrast = base_con + d * 0.03 + n * 0.06
+	_world_env.adjustment_contrast = base_con + d * .004 + n * .017
+	var haze := Color("#c2d8f2").lerp(Color("#e5aec0"),d).lerp(Color("#6689c8"),n)
+	_world_env.fog_light_color = haze
+	_world_env.fog_light_energy = .90*day_w+.71*d+.235*n
+	_world_env.fog_density = .29*day_w+.296*d+.32*n
 
 	# 星夜与暮光下温和释放电影级 Bloom，让壁灯、穹顶暖光、车窗与桥拱圆灯呈现细腻光晕
 	var base_bloom: float = _env_base["glow_bloom"]
@@ -506,10 +510,10 @@ func _apply_environment() -> void:
 	_world_env.glow_bloom = base_bloom * day_w + target_dusk_bloom * d + target_night_bloom * n
 
 	var base_glow_i: float = _env_base["glow_intensity"]
-	_world_env.glow_intensity = base_glow_i * day_w + (base_glow_i + 0.14) * d + (base_glow_i + 0.28) * n
+	_world_env.glow_intensity = base_glow_i * day_w + (base_glow_i + 0.14) * d + (base_glow_i + 0.18) * n
 
 	var base_glow_s: float = _env_base["glow_strength"]
-	_world_env.glow_strength = base_glow_s * day_w + (base_glow_s + 0.14) * d + (base_glow_s + 0.26) * n
+	_world_env.glow_strength = base_glow_s * day_w + (base_glow_s + 0.14) * d + (base_glow_s + 0.19) * n
 
 	var base_hdr_th: float = _env_base["glow_hdr_threshold"]
 	var target_night_th := 0.96 if _is_forward else 0.88
@@ -521,6 +525,9 @@ func _apply_environment() -> void:
 		if is_instance_valid(refl_cam) and refl_cam.environment != null:
 			refl_cam.environment.ambient_light_color = amb_col
 			refl_cam.environment.ambient_light_energy = amb_e
+			refl_cam.environment.fog_light_color = haze
+			refl_cam.environment.fog_density = _world_env.fog_density
+			refl_cam.environment.fog_light_energy = _world_env.fog_light_energy
 
 
 func _refresh_probes() -> void:

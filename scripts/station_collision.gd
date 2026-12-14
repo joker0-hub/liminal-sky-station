@@ -64,9 +64,18 @@ static func build(target: Node3D, station: Node3D, train: Node3D) -> Dictionary:
 	for interval in [[-59.6, -0.12], [1.0, 15.13], [16.27, 59.6]]:
 		_wall(world, interval[0], interval[1], 3.84, 11.28)
 
+	# The east tower, lamp posts and guide pillars are independent of the
+	# removable ticket office. Follow the upright shafts below the sign blades.
+	_box(world, Vector3(41.,12.57,-2.5),Vector3(.965,4.11,.965))
+	_box(world, Vector3(45.8,11.38,-3.60),Vector3(.51,1.74,.51))
+	_box(world, Vector3(47.22,11.55,-3.49),Vector3(.19,2.08,.19))
+	_box(world, Vector3(32.12,11.66,-4.071),Vector3(.45,2.30,.325))
 	for item in station.find_children("*", "MeshInstance3D", true, false):
 		var mesh := item as MeshInstance3D
 		var item_name := String(mesh.name)
+		if item_name.begins_with("路灯_") and item_name.contains("雾蓝铸铁"):
+			_box(world, mesh.global_position + Vector3.UP*1.13, Vector3(.24,2.26,.24))
+			continue
 		if not (item_name.contains("长椅") or item_name.contains("花盆") or item_name.contains("行李箱")):
 			continue
 		var bounds: AABB = mesh.global_transform * mesh.get_aabb()

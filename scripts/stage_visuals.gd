@@ -43,8 +43,8 @@ const TRAIN_METALWORK := [
 const SUN_FROM := Vector3(-0.69, 0.45, -0.56)
 const SKY_FILL_FROM := Vector3(0.22, 0.62, 0.76)
 const CLOUD_BOUNCE_FROM := Vector3(0.58, 0.52, -0.63)
-const SHAFT_POSITION := Vector3(28.0, 15.85, -3.07)
-const SHAFT_SIZE := Vector3(17.5, 6.65, 3.15)
+const SHAFT_POSITION := Vector3(11.76, 14.99, -.66)
+const SHAFT_SIZE := Vector3(52.2, 9.0, 7.08)
 const ARCH_WINDOW_Z := -4.389
 const CABIN_CEILING_LIGHTS := 6
 const CABIN_CREAM := Color("#eed2af")
@@ -55,12 +55,9 @@ const ARCH_APERTURES := [
 	Vector4(19.27, 17.20, 0.68, 0.59),
 	Vector4(20.56, 14.18, 0.57, 0.46),
 ]
-# Position on the deck (x, z), scale and heading. Large and small pots share the station atlas.
+# Only the original planters flank the reading corner. Leave the space next
+# to the guide pillar and the cast table base clear in the Web build too.
 const PLATFORM_FLOWERS := [
-	Vector4(32.57, -3.30, 0.82, -24.0),
-	Vector4(34.02, -3.45, 0.91, 32.0),
-	Vector4(25.99, -3.52, 0.87, 18.0),
-	Vector4(27.44, -3.20, 0.92, -31.0),
 	Vector4(18.24, -3.63, 1.13, -13.0),
 	Vector4(19.11, -3.48, 0.83, 28.0),
 	Vector4(4.95, -3.42, 1.08, 19.0),
@@ -106,33 +103,45 @@ static func build_environment(target: Node3D) -> Environment:
 	environment.ambient_light_sky_contribution = 0.0
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
 	environment.tonemap_exposure = pow(2.0, -0.50)
-	environment.tonemap_agx_contrast = 1.15
+	environment.tonemap_agx_contrast = 1.085
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.065
-	environment.adjustment_saturation = 1.135
+	environment.adjustment_contrast = 1.024
+	environment.adjustment_saturation = 1.027
 	environment.glow_enabled = true
 	environment.glow_bloom = 0.0 if forward else 0.06
-	environment.glow_intensity = 0.19 if forward else 0.34
+	environment.glow_intensity = .265 if forward else .28
 	environment.glow_strength = 0.50 if forward else 0.66
-	environment.glow_hdr_threshold = 1.52 if forward else 1.15
+	environment.glow_hdr_threshold = 1.27 if forward else 1.14
+	environment.fog_enabled = true
+	environment.fog_mode = Environment.FOG_MODE_DEPTH
+	environment.fog_depth_begin = 7.0
+	environment.fog_depth_end = 155.0
+	environment.fog_depth_curve = 1.19
+	environment.fog_sky_affect = 0.0
+	environment.fog_density = .32
+	environment.fog_light_color = Color("#bedafa")
 	if forward:
-		environment.ssr_enabled = true
+		environment.ssr_enabled = false
 		environment.ssr_max_steps = 76
 		environment.ssr_depth_tolerance = 0.20
 		environment.ssr_fade_in = 0.125
 		environment.ssao_enabled = true
-		environment.ssao_radius = 1.3
-		environment.ssao_intensity = 1.02
-		environment.ssao_light_affect = 0.16
+		environment.ssao_radius = .77
+		environment.ssao_intensity = 2.14
+		environment.ssao_power = 1.61
+		environment.ssao_detail = .84
+		environment.ssao_light_affect = 0.32
 		environment.ssil_enabled = true
-		environment.ssil_intensity = 0.28
+		environment.ssil_intensity = 0.52
+		environment.ssil_radius = 2.32
 		environment.volumetric_fog_enabled = true
 		environment.volumetric_fog_density = 0.0
-		environment.volumetric_fog_length = 32.0
+		environment.volumetric_fog_length = 47.0
 		environment.volumetric_fog_detail_spread = 1.7
-		environment.volumetric_fog_anisotropy = 0.39
+		environment.volumetric_fog_anisotropy = 0.49
+		environment.volumetric_fog_temporal_reprojection_amount = .78
 		environment.volumetric_fog_gi_inject = 0.0
-		environment.volumetric_fog_sky_affect = 1.0
+		environment.volumetric_fog_sky_affect = .80
 
 	var world := WorldEnvironment.new()
 	world.name = "V048_Environment"
@@ -311,9 +320,9 @@ static func _create_light(data: Dictionary, web: bool) -> Light3D:
 				sun.light_specular = 0.34
 			sun.shadow_enabled = primary
 			sun.shadow_bias = 0.029
-			sun.shadow_normal_bias = 0.48
+			sun.shadow_normal_bias = .35
 			sun.directional_shadow_max_distance = 155.0
-			sun.directional_shadow_split_1 = 0.075
+			sun.directional_shadow_split_1 = 0.052
 			sun.directional_shadow_split_2 = 0.23
 			sun.directional_shadow_split_3 = 0.51
 			sun.directional_shadow_blend_splits = true
@@ -582,6 +591,7 @@ static func _surface_material(material: Material, layer_mask: int, open_glass_sh
 		stone.set_shader_parameter("stone_color", STONE_COLOR)
 		stone.set_shader_parameter("stone_surface", STONE_SURFACE)
 		stone.set_shader_parameter("stone_light", STONE_LIGHT)
+		stone.set_shader_parameter("platform_bounce", preload("res://assets/textures/platform-bounce.png"))
 		return stone
 	if source_name.begins_with("站台缘石｜") or source_name.begins_with("精修｜临轨压边"):
 		var curb := ShaderMaterial.new()
