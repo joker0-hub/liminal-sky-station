@@ -92,7 +92,7 @@ static func build_environment(target: Node3D) -> Environment:
 	background.set_shader_parameter("dusk", web)
 	var sky := Sky.new()
 	sky.sky_material = background
-	sky.radiance_size = Sky.RADIANCE_SIZE_64 if web else Sky.RADIANCE_SIZE_256
+	sky.radiance_size = Sky.RADIANCE_SIZE_64 if web else Sky.RADIANCE_SIZE_128
 
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_SKY
@@ -313,7 +313,7 @@ static func _create_light(data: Dictionary, web: bool) -> Light3D:
 			var sun := DirectionalLight3D.new()
 			var primary := name_in_blender.begins_with("北侧")
 			sun.light_energy = power * (2.70 if primary else 0.19)
-			sun.light_angular_distance = 1.18 if primary else rad_to_deg(float(data["angle"]))
+			sun.light_angular_distance = 0.56 if primary else rad_to_deg(float(data["angle"]))
 			if primary and web:
 				sun.light_energy = power * 1.92
 				sun.light_angular_distance = 1.46
@@ -321,10 +321,9 @@ static func _create_light(data: Dictionary, web: bool) -> Light3D:
 			sun.shadow_enabled = primary
 			sun.shadow_bias = 0.029
 			sun.shadow_normal_bias = .35
-			sun.directional_shadow_max_distance = 155.0
-			sun.directional_shadow_split_1 = 0.052
-			sun.directional_shadow_split_2 = 0.23
-			sun.directional_shadow_split_3 = 0.51
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun.directional_shadow_max_distance = 106.0
+			sun.directional_shadow_split_1 = 0.155
 			sun.directional_shadow_blend_splits = true
 			if web:
 				# The floor bake carries the far window pattern. Render one sharp
@@ -360,9 +359,9 @@ static func _create_light(data: Dictionary, web: bool) -> Light3D:
 			area.light_energy = power * 0.0165
 			area.light_specular = 0.32
 			area.light_size = minf(width, height) * 0.33
-			area.shadow_enabled = name_in_blender.begins_with("月台斜光")
-			area.shadow_bias = 0.072
-			area.shadow_normal_bias = 0.7
+			# The sun owns the window pattern. A second shadow map for the
+			# broad fill repeats the moving train and ironwork every frame.
+			area.shadow_enabled = false
 			return area
 		"POINT":
 			var point := OmniLight3D.new()
@@ -390,7 +389,7 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 			var paving := String(mesh.name).begins_with("01_站台错缝石铺面")
 			if top <= 10.57 or paving:
 				mesh.layers = 16
-				if paving and compatibility:
+				if paving:
 					# The stones receive shadows from the structure without casting across their own joints.
 					mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			# This merged section contains the solid deck, which hides the whole
@@ -398,9 +397,18 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 			elif mesh.name != &"StationSection1":
 				mesh.layers |= FloorReflection.PLATFORM_LAYER
 			# 为露天段构件（严格超出主大厅 [-15.0, 38.2] 且非大厅主体段）加入露天路灯图层 64，与主大厅壁灯图层彻底隔离
-			if compatibility and not (mesh.name in [&"StationSection3", &"StationSection5", &"StationSection6"]) \
-					and (world_bounds.position.x < -15.0 or world_bounds.end.x > 38.2):
+			if compatibility and (world_bounds.end.x < -15.0 or world_bounds.position.x > 38.2) and top > 10.57:
 				mesh.layers |= 64
+		elif layer_mask == 2:
+			var title := String(mesh.name)
+			if title.contains("座椅组") or title.contains("侧壁灯"):
+				# The opaque carriage shell casts the exterior shadow. Interior fittings
+				# are only visible through small windows and are absent from the mirror.
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mesh.visibility_range_end = 32.0
+				mesh.visibility_range_end_margin = 2.0
+			else:
+				mesh.layers |= FloorReflection.PLATFORM_LAYER
 		for index in mesh.get_surface_override_material_count():
 			var current := mesh.get_active_material(index)
 			if current == null:
@@ -430,6 +438,8 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 			if replacement is ShaderMaterial and replacement.shader in [STONE, TRAIN_WHEEL]:
 				stone_surfaces[key] = replacement
 		if web and layer_mask == 2:
+			if String(mesh.name).begins_with("TrainSection"):
+				mesh.lod_bias = 3.0
 			match mesh.name:
 				&"TrainSection2": mesh.set_instance_shader_parameter("cabin_end_panels", 2)
 				&"TrainSection3": mesh.set_instance_shader_parameter("cabin_end_panels", 1)
@@ -440,7 +450,6 @@ static func prepare_model(root: Node3D, layer_mask: int) -> Dictionary:
 		_line_suitcase_seams(root)
 		if web:
 			_add_platform_flowers(root)
-			_batch_bridge(root)
 			PlatformRailing.build(root, _railing_finish("定稿｜拱肋铸铁"),
 				_railing_finish("定稿｜压边钢"), _railing_finish("定稿｜精磨暖黄铜"))
 	if layer_mask in [1, 2]:
@@ -476,18 +485,29 @@ static func _add_platform_flowers(station: Node3D) -> void:
 		station.add_child(flowers, true)
 
 
-static func _batch_bridge(root: Node3D) -> void:
+static func group_structure(root: Node3D) -> Node3D:
+	# A single visibility switch for both rows of arches under the solid deck.
+	var bridge := Node3D.new()
+	bridge.name = "UnderDeck"
+	root.add_child(bridge)
 	var sections: Dictionary = {}
+	var web := OS.has_feature("web")
 	for item in root.find_children("*", "MeshInstance3D", true, false):
 		var part := item as MeshInstance3D
 		var title := String(part.name)
-		if part.layers != 16 or not part.visible or not part.mesh is ArrayMesh:
+		if not part.visible or not part.mesh is ArrayMesh or part.get_child_count() > 0:
 			continue
-		if not (title.begins_with("临轨钢拱") or title.begins_with("背轨钢拱")
-				or title.begins_with("临轨桥墩") or title.begins_with("背轨桥墩")):
+		var below := part.layers == 16 and (title.begins_with("临轨钢拱") or title.begins_with("站房钢拱")
+			or title.begins_with("临轨桥墩") or title.begins_with("站房桥墩"))
+		if below:
+			part.reparent(bridge)
+		# Only stationary opaque parts share a batch. Keep clock hands,
+		# glazing, wind animation and per-instance prop parameters separate.
+		if not web or not (below or title.begins_with("06_侧翼屋脊") or title.begins_with("E1_长方柱")
+				or title.begins_with("F4_窗间饰面外柱") or title.begins_with("路灯_") or title.begins_with("导向柱_")):
 			continue
 		var position := root.to_local(part.global_position)
-		var key := "%s:%d:%d" % [part.mesh.get_instance_id(), floori(position.x / 24.0), roundi(position.z)]
+		var key := "%s:%d:%d:%d" % [part.mesh.get_instance_id(), part.layers, floori(position.x / 24.0), roundi(position.z) if below else 0]
 		if not sections.has(key):
 			sections[key] = []
 		sections[key].append(part)
@@ -516,8 +536,13 @@ static func _batch_bridge(root: Node3D) -> void:
 		var section := MultiMeshInstance3D.new()
 		section.multimesh = instances
 		section.layers = source.layers
+		section.lod_bias = source.lod_bias
 		section.cast_shadow = source.cast_shadow
-		root.add_child(section)
+		if source.get_parent() == bridge:
+			bridge.add_child(section)
+		else:
+			root.add_child(section)
+	return bridge
 
 
 static func _line_suitcase_seams(station: Node3D) -> void:
@@ -975,6 +1000,8 @@ static func add_cloud_volume(target: Node3D) -> MeshInstance3D:
 	appearance.set_shader_parameter("cloud_min", lower)
 	appearance.set_shader_parameter("cloud_max", upper)
 	appearance.set_shader_parameter("authored_density_max", float(data["max_density"]))
+	if not web:
+		appearance.set_shader_parameter("march_steps", 88)
 	appearance.set_shader_parameter("dusk", web)
 	var box := BoxMesh.new()
 	box.size = upper - lower

@@ -47,7 +47,8 @@ void fragment() {
 	ROUGHNESS = clamp(roughness_base + 0.085 * oxidation - 0.055 * edge_wear + (surface.g - 0.5) * 0.10, 0.19, 0.63);
 	if (fine_detail) {
 		float distance_fade = smoothstep(7.0,26.0,length(CAMERA_POSITION_WORLD-station_position));
-		ROUGHNESS += .087*distance_fade;
+		float variance = min(.14, .24 * (dot(nx,nx) + dot(ny,ny)));
+		ROUGHNESS = sqrt(min(1., ROUGHNESS * ROUGHNESS + variance)) + .12 * distance_fade;
 		METALLIC -= .06*distance_fade;
 	}
 	SPECULAR = 0.41;

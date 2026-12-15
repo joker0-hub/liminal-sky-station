@@ -106,11 +106,11 @@ def limit_textures(staged_project: Path) -> None:
 
 
 def tune_scene_imports(staged_project: Path) -> None:
-    """在临时 Web 导出中关闭冗余阴影副本网格与自动 LOD 索引，降低包体与显存并彻底保护四叶草窗花。"""
+    """保留车站和列车的距离分级，近景窗花和车体细节由运行时 lod_bias 保护。"""
     for metadata in (staged_project / "assets/v048").glob("*.glb.import"):
         settings = metadata.read_text(encoding="utf-8")
         settings = _set_import_param(settings, "meshes/create_shadow_meshes", "false")
-        settings = _set_import_param(settings, "meshes/generate_lods", "false")
+        settings = _set_import_param(settings, "meshes/generate_lods", "false" if metadata.name.startswith("sky-cards") else "true")
         metadata.write_text(settings, encoding="utf-8")
 
 

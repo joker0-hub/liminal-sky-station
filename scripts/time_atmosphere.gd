@@ -51,7 +51,6 @@ func configure(root: Node3D, environment: Environment, reflection: Node) -> void
 	_install_night_hall_glow(root)
 	_birds_node = root.find_child("SkyGlidingBirds", true, false) as Node3D
 
-	# 初始化保持 100% 原版晴昼状态
 	apply_weights(0.0, 0.0, true)
 
 
@@ -357,7 +356,7 @@ func _apply_lights() -> void:
 
 		match kind:
 			"primary_sun":
-				# 晴昼保持原状；暮光压低落日斜角转暖橘金；星夜转为极柔和的冷银月光（压低镜面高光避免列车侧面过曝）
+				# 白天让直射光偏暖白，冷色天光填入阴影。黄昏和星夜仍沿用原色。
 				var dir := (SUN_DAY_DIR.normalized() * day_w
 					+ SUN_DUSK_DIR.normalized() * d
 					+ MOON_NIGHT_DIR.normalized() * n).normalized()
@@ -365,11 +364,12 @@ func _apply_lights() -> void:
 					light.basis = Basis.looking_at(-dir, Vector3.UP)
 				else:
 					light.basis = rec["basis"]
-				var col := base_c.lerp(Color("#ffb475"), d).lerp(Color("#6b97e8"), n)
-				var e_mul := 1.0 * day_w + 1.025 * d + 0.133 * n
+				var daylight := Color("#ffe1b9") if _is_forward else Color("#ffdaa9")
+				var col := (daylight if fine_light else base_c).lerp(Color("#ffb475"), d).lerp(Color("#6b97e8"), n)
+				var e_mul := (1.09 if fine_light else 1.0) * day_w + 1.025 * d + 0.133 * n
 				light.light_color = col
 				light.light_energy = base_e * e_mul
-				light.light_specular = float(rec["specular"]) * (1.0 * day_w + 1.0 * d + 0.16 * n)
+				light.light_specular = float(rec["specular"]) * ((.68 if fine_light else 1.0) * day_w + d + 0.16 * n)
 				light.light_volumetric_fog_energy = float(rec["volumetric"]) * (1.0 * day_w + 1.17 * d + 0.05 * n)
 
 			"sky_fill":
@@ -483,13 +483,13 @@ func _apply_environment() -> void:
 	var amb_col := base_amb_col.lerp(dusk_amb_col, d).lerp(night_amb_col, n)
 
 	var base_amb_e: float = _env_base["ambient_energy"]
-	var amb_e := base_amb_e * (1.0 * day_w + 0.88 * d + 0.35 * n)
+	var amb_e := base_amb_e * ((1.18 if fine_light else 1.0) * day_w + 0.88 * d + 0.35 * n)
 
 	_world_env.ambient_light_color = amb_col
 	_world_env.ambient_light_energy = amb_e
 
 	var base_exp: float = _env_base["exposure"]
-	_world_env.tonemap_exposure = base_exp * (1.0 * day_w + 1.02 * d + 1.03 * n)
+	_world_env.tonemap_exposure = base_exp * ((1.24 if fine_light else 1.0) * day_w + 1.02 * d + 1.03 * n)
 
 	var base_sat: float = _env_base["saturation"]
 	_world_env.adjustment_saturation = base_sat + d * .009 + n * .018

@@ -579,12 +579,14 @@ func set_display(index: int, walking: bool, captured: bool) -> void:
 	mode_label.text = view_name
 	if cloud_view:
 		hint.text = "左键环视  ·  右键平移  ·  滚轮进退  ·  WASD 移动  ·  Q / E 升降  ·  N 时刻"
+	elif index == 2:
+		hint.text = "左键环视  ·  Home 复位  ·  1-5 机位  ·  F 购票  ·  T 进站  ·  N 时刻  ·  H 隐藏界面"
 	elif index == 4:
 		hint.text = "左键环视  ·  滚轮远近  ·  Home 复位  ·  T 进站  ·  N 时刻  ·  H 隐藏界面"
 	elif captured:
 		hint.text = "WASD 步行  ·  鼠标环视  ·  E 开关车门  ·  N 切换时刻  ·  Esc 释放光标"
 	else:
-		hint.text = "1-5 机位  ·  Tab 步行  ·  F 购票  ·  E 车门  ·  T 进站  ·  N 时刻  ·  P 细节精修  ·  H 隐藏界面"
+		hint.text = "左键环视  ·  Home 复位  ·  1-5 机位  ·  Tab 步行  ·  F 购票  ·  E 车门  ·  N 时刻  ·  H 隐藏界面"
 	for slot in shot_buttons.size():
 		_style_pill_button(shot_buttons[slot], slot == index, true)
 	walk_button.visible = can_walk

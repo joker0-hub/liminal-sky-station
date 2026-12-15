@@ -108,7 +108,12 @@ void fragment() {
 		tone *= shade_from_cloud(passing_shadow(p,TIME)*(1.-night_blend));
 		float overhead = max(0.,-world_normal.y);
 		tone *= mix(vec3(1.),vec3(.79,.85,.92),overhead*.58);
-		ROUGHNESS = clamp(ROUGHNESS+.039*layers.x+.067*far_lod+.029*foot,.16,1.0);
+		// Broaden highlights as a curved bevel approaches a single pixel.
+		vec3 dn_x = dFdx(geometric_normal);
+		vec3 dn_y = dFdy(geometric_normal);
+		float variance = min(.12, .21 * (dot(dn_x,dn_x) + dot(dn_y,dn_y)));
+		float finish = clamp(ROUGHNESS+.039*layers.x+.105*far_lod+.029*foot,.21,1.0);
+		ROUGHNESS = sqrt(min(1., finish*finish + variance));
 	}
 	ALBEDO = min(base * tone, vec3(1.0));
 	vec3 extra_emission = vec3(0.0);

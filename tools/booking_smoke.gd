@@ -38,6 +38,16 @@ func hover(point: Vector2) -> void:
 	root.push_input(motion,true)
 
 
+func turn(dragging: bool, over_hud := false) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = scene.hud.toggle_button.get_global_rect().get_center() if over_hud else root.get_visible_rect().get_center()
+	motion.relative = Vector2(48., -6.)
+	motion.screen_relative = motion.relative
+	if dragging:
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion, true)
+
+
 func click(point: Vector2) -> void:
 	hover(point)
 	for pressed in [true,false]:
@@ -136,9 +146,16 @@ func test() -> void:
 	root.push_input(touch,true)
 	await draw(21)
 	verify(booking.phase==booking.Phase.FRONT and booking._lean==Vector2.ZERO, "releasing a drag does not flip")
+	var direction := start.rotation
+	turn(true)
+	verify(start.rotation.is_equal_approx(direction),"ticket owns look input while open")
 	await click(booking._close.get_global_rect().get_center())
+	turn(true)
+	verify(not start.rotation.is_equal_approx(direction),"first platform drag works during the return fade")
 	await draw(18)
 	verify(root.get_camera_3d()==start and not booking.visible and hud.visible,"close and restore")
+	await key(KEY_HOME)
+	verify(start.rotation.is_equal_approx(direction),"Home restores the platform view")
 	await key(KEY_F)
 	await draw(12)
 	await key(KEY_ESCAPE)
@@ -163,9 +180,24 @@ func test() -> void:
 	verify(booking._letter_progress<.06,"new reading starts with fresh paper")
 	await click(center)
 	verify(booking.phase==booking.Phase.BACK and booking._letter_progress==1.,"skip shows full letter without turning")
-	await key(KEY_ESCAPE)
+	var before: Vector2 = scene.walker.target_look
+	await click(booking._close.get_global_rect().get_center())
+	verify(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED,"closing from a free cursor resumes walking capture")
+	turn(false)
+	verify(not scene.walker.target_look.is_equal_approx(before),"first mouse movement on foot reaches the walker")
 	await draw(18)
 	verify(scene.walker.walking and not booking.visible and eye.current,"resume on foot")
+	verify(absf(angle_difference(eye.rotation.y,before.y))>.05,"walker turns without a second click")
+	before = scene.walker.target_look
+	turn(false, true)
+	verify(not scene.walker.target_look.is_equal_approx(before),"locked movement over a HUD button still turns")
+	await key(KEY_F)
+	await draw(12)
+	await key(KEY_ESCAPE)
+	await draw(16)
+	verify(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not booking.visible,"Escape restores a captured walk")
+	await key(KEY_ESCAPE)
+	verify(Input.mouse_mode == Input.MOUSE_MODE_VISIBLE,"Escape still releases the mouse afterwards")
 	scene.soundscape.stop_all()
 	await create_timer(.5).timeout
 	scene.queue_free()

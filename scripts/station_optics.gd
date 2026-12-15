@@ -6,6 +6,7 @@ var _sun_disc: MeshInstance3D
 var _focus := CameraAttributesPractical.new()
 var _sky: ShaderMaterial
 var _air: ShaderMaterial
+var _edges: ColorRect
 var _eye: Camera3D
 var _forward := false
 var _distance := 18.
@@ -34,6 +35,15 @@ func install(scene: Node3D) -> void:
 		air = scene.get_node_or_null("PlatformSunlight")
 	if air is MeshInstance3D:
 		_air = air.material_override
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://shaders/compat_edges.gdshader")
+		_edges = ColorRect.new()
+		_edges.name = "StationEdges"
+		_edges.material = material
+		_edges.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		scene.add_child(_edges)
+		_edges.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if _forward:
 		_focus.dof_blur_far_enabled = true
 		_focus.dof_blur_near_enabled = true
@@ -47,6 +57,9 @@ func install(scene: Node3D) -> void:
 
 
 func tick(scene: Node3D, dt: float) -> void:
+	if _edges:
+		# The ticket backdrop needs its own mipmapped screen copy.
+		_edges.visible = not scene.booking.visible
 	var camera := scene.get_viewport().get_camera_3d()
 	if not camera:
 		return
@@ -54,7 +67,7 @@ func tick(scene: Node3D, dt: float) -> void:
 	var n: float = scene.atmosphere.night_blend
 	var sun := Vector3(-.69,.45,-.56).normalized().lerp(Vector3(-.74,.165,-.65).normalized(),d).normalized()
 	_elapsed += dt
-	if n > .001:
+	if d > .001 or n > .001:
 		_night_seconds += dt
 		_sky.set_shader_parameter("sidereal_seconds",_night_seconds)
 	var facing := -camera.global_basis.z.dot(sun)

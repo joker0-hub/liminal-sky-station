@@ -54,7 +54,7 @@ var _speed := 0.0
 func install(scene: Node3D, initial: bool) -> void:
 	var view := scene.get_viewport()
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
-		for property in [&"use_taa", &"msaa_3d", &"use_debanding", &"texture_mipmap_bias"]:
+		for property in [&"use_taa", &"msaa_3d", &"screen_space_aa", &"use_debanding", &"texture_mipmap_bias"]:
 			_original_view[property] = view.get(property)
 	_glass.shader = LENS
 	var seats := {}
@@ -212,17 +212,6 @@ func stir_air(offset: float, signed_speed: float, dt: float) -> void:
 		mat.set_shader_parameter("train_wake", _wake)
 
 
-# Select once at a camera cut. TAA jitter makes sunlit filigree pulse against
-# the sky when looking straight up, even with a stationary first-person camera.
-func sync_camera_aa(scene: Node3D) -> void:
-	if not enabled or _original_view.is_empty():
-		return
-	var view := scene.get_viewport()
-	var walking: bool = scene.walker.walking
-	view.use_taa = not walking
-	view.msaa_3d = Viewport.MSAA_4X if walking else Viewport.MSAA_DISABLED
-
-
 func apply(scene: Node3D, value: bool) -> void:
 	enabled = value
 	for mat in _wind_materials:
@@ -254,9 +243,13 @@ func apply(scene: Node3D, value: bool) -> void:
 	if not _original_view.is_empty():
 		var view := scene.get_viewport()
 		if enabled:
-			sync_camera_aa(scene)
+			# Stable sample positions on thin ironwork and no render-target
+			# reallocation when switching between walking and framed views.
+			view.use_taa = false
+			view.msaa_3d = Viewport.MSAA_2X
+			view.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 			view.use_debanding = true
-			view.texture_mipmap_bias = -0.24
+			view.texture_mipmap_bias = 0.0
 		else:
 			for property: StringName in _original_view:
 				view.set(property, _original_view[property])

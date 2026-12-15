@@ -88,6 +88,16 @@ var micro_event_player: AudioStreamPlayer
 
 
 ## 初始化音频总线与母带保护并启动核心环境声层（仅在非无头/非截屏模式下激活）。
+func prepare() -> void:
+	if wind_player:
+		return
+	_setup_buses()
+	_build_players()
+	if web_piano:
+		# Decode while the cover is still visible. Playback waits for Enter.
+		web_piano.prepare(Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(WEB_PIANO)))
+
+
 func activate() -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.unlockStationAudio && window.unlockStationAudio()")
@@ -98,8 +108,7 @@ func activate() -> void:
 	active = true
 	master_fade = 0.0 if muted else 1.0
 	micro_event_timer = randf_range(24.0, 40.0)
-	_setup_buses()
-	_build_players()
+	prepare()
 	_start_loops()
 	_sync_channel_mutes()
 	update_spatial_mix(false, Vector3.ZERO, 0, 0.016)
@@ -243,7 +252,7 @@ func _start_loops() -> void:
 	wind_player.play()
 	cabin_ambience_player.play()
 	if web_piano:
-		web_piano.start(Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(WEB_PIANO)))
+		web_piano.start()
 	else:
 		_start_engine_piano()
 	rail_rumble_player.play()

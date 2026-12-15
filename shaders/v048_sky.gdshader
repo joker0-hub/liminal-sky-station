@@ -8,6 +8,7 @@ uniform vec3 sun_from;
 uniform bool dusk = false;
 uniform float dusk_blend = 0.0;
 uniform float night_blend = 0.0;
+uniform float sidereal_seconds = 0.;
 
 // 轻量 3D 方向哈希，用于无极点拉伸的星空与银河程序化生成
 float sky_hash31(vec3 p) {
@@ -82,7 +83,7 @@ vec3 star_layer(vec3 dir, float scale, float threshold, float size_sharpness, fl
 	float halo = exp(-dist * (size_sharpness * 0.14)) * 0.14;
 	float mag = smoothstep(threshold, 1.0, rnd.x);
 	mag = pow(mag, 1.55);
-	float twinkle = 0.80 + 0.20 * sin(TIME * (time_speed + rnd.y * 1.8) + rnd.z * 62.8318);
+	float twinkle = 0.91 + 0.09 * sin(sidereal_seconds * (time_speed + rnd.y * 1.8) + rnd.z * 62.8318);
 	// 星体色温：冰蓝白、纯银白与少量淡暖金星
 	vec3 tint = mix(vec3(0.74, 0.88, 1.05), vec3(1.02, 0.94, 0.84), smoothstep(0.62, 0.96, rnd.y));
 	return tint * (core + halo) * mag * twinkle;
@@ -108,7 +109,6 @@ vec3 milky_dust_stars(vec3 dir, float scale, float threshold, float sharpness) {
 
 // One short trail at a time, following a great circle in the sky.
 // With an irregular offset in each 90 s slot it can slip past unnoticed.
-uniform float sidereal_seconds = 0.;
 vec3 meteor(vec3 ray,float seconds) {
 	float slot = floor(seconds/90.);
 	vec3 seed = sky_hash33(vec3(slot+5.4,12.8,17.9));

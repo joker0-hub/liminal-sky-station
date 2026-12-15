@@ -8,14 +8,12 @@ const MAX_MOUSE_DELTA := 160.0
 const STEP_CADENCE := 1.88
 const BOB_VERTICAL := 0.022
 const BOB_HORIZONTAL := 0.009
-const IDLE_BREATH := 0.0045
 
 var eye: Camera3D
 var walking := false
 var target_look := Vector2.ZERO
 var ignore_next_motion := false
 var stride_phase := 0.0
-var breath_elapsed := 0.0
 var bob_strength := 0.0
 var head_bob_offset := Vector3.ZERO
 
@@ -63,12 +61,15 @@ func begin_mouse_capture() -> void:
 	# Pointer lock and cursor recentering can emit a synthetic initial motion.
 	target_look = Vector2(eye.rotation.x, eye.rotation.y)
 	ignore_next_motion = true
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func look_around(relative: Vector2) -> void:
 	if ignore_next_motion:
 		ignore_next_motion = false
-		return
+		# Browsers often send a real first delta with no warp at all.
+		if relative.length_squared() > MAX_MOUSE_DELTA * MAX_MOUSE_DELTA:
+			return
 	var motion := relative.limit_length(MAX_MOUSE_DELTA) * LOOK_SENSITIVITY
 	target_look.y = wrapf(target_look.y - motion.x, -PI, PI)
 	target_look.x = clampf(target_look.x - motion.y, -1.37, 1.37)
@@ -78,7 +79,6 @@ func _process(delta: float) -> void:
 	if not walking:
 		return
 	var dt := minf(delta, 1.0 / 30.0)
-	breath_elapsed += dt
 	var weight := 1.0 - exp(-LOOK_RESPONSE * dt)
 	var pitch := lerpf(eye.rotation.x, target_look.x, weight)
 	var yaw := lerp_angle(eye.rotation.y, target_look.y, weight)
@@ -99,13 +99,12 @@ func _process(delta: float) -> void:
 
 	var walk_y := -absf(cos(stride_phase)) * BOB_VERTICAL * bob_strength + BOB_VERTICAL * 0.5 * bob_strength
 	var walk_x := sin(stride_phase) * BOB_HORIZONTAL * bob_strength
-	# Millimetres of idle sway can make an entire bright vault rib cross a pixel boundary.
-	# Keep the gait and ease out only the idle offset when looking up.
-	var settle := smoothstep(0.16, 0.52, pitch) * (1.0 - bob_strength)
-	var idle_y := sin(breath_elapsed * 1.75) * IDLE_BREATH * (1.0 - bob_strength * 0.7) * (1.0 - settle)
 	var right_axis := Vector3(cos(yaw), 0.0, -sin(yaw))
-	var target_bob := right_axis * walk_x + Vector3.UP * (walk_y + idle_y)
+	# Let the camera and the planar reflection settle completely at rest.
+	var target_bob := right_axis * walk_x + Vector3.UP * walk_y
 	head_bob_offset = head_bob_offset.lerp(target_bob, 1.0 - exp(-14.0 * dt))
+	if speed_ratio == 0.0 and head_bob_offset.length_squared() < 1e-10:
+		head_bob_offset = Vector3.ZERO
 	eye.global_position = get_global_transform_interpolated().origin + Vector3.UP * EYE_HEIGHT + head_bob_offset
 
 

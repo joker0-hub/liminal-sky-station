@@ -46,7 +46,7 @@ void vertex() {
 	// 迎向阳光方向时微粒更通透，并伴随轻柔闪烁
 	vec3 view_dir = normalize(world_pos - CAMERA_POSITION_WORLD);
 	float scatter = 0.58 + 0.42 * smoothstep(-0.25, 0.85, dot(view_dir, normalize(sun_from)));
-	float twinkle = 0.52 + 0.48 * sin(TIME * (1.5 + speed * 1.1) + seed * 43.0);
+	float twinkle = 0.57 + 0.17 * sin(TIME * (0.75 + speed * 0.6) + seed * 43.0);
 	mote_alpha = fade * dist_fade * scatter * twinkle;
 
 	// 构造始终朝向相机的 Billboard 局部顶点（实例基矩阵为单位阵，局部偏移即世界偏移）

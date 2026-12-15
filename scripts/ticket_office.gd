@@ -32,7 +32,6 @@ var _touch := -1
 var _touch_start := Vector2.ZERO
 var _dragged := false
 var _borrowed := false
-var _captured := false
 var _hud_visible := true
 var _started := false
 var _show_back := false
@@ -227,7 +226,6 @@ func purchase() -> void:
 	var center := screen.get_center()
 	_borrowed = not (at_window(center) and screen.grow(-45.).has_point(_prior.unproject_position(ROLLER))
 		and screen.grow(-25.).has_point(_prior.unproject_position(COUNTER)))
-	_captured = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	_hud_visible = _station.hud.visible
 	_station.hud.hide()
 	_station.walker.set_process(false)
@@ -334,9 +332,10 @@ func dismiss() -> void:
 	_close.hide()
 	_audio.stop()
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
-	if _captured:
+	# The HUD can only be clicked with a free cursor. Reacquire on the
+	# dismissal gesture itself, while the browser still grants pointer lock.
+	if _station.walker.walking:
 		_station.walker.begin_mouse_capture()
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _restore() -> void:
@@ -402,6 +401,13 @@ func _process(delta: float) -> void:
 
 func _input(event: InputEvent) -> void:
 	if phase==Phase.IDLE:
+		return
+	if phase == Phase.LEAVE:
+		# Accept the first turn during the fade, but never pass the close
+		# click through to the ticket window or the controls behind it.
+		if event is InputEventMouseMotion:
+			_station._camera_input(event)
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventScreenTouch and phase in [Phase.FRONT,Phase.BACK]:
 		if event.pressed and _over_paper(event.position) and _touch == -1:

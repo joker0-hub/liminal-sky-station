@@ -35,6 +35,7 @@ var hud: CanvasLayer
 var world_env: Environment
 var base_glow_bloom := 0.06
 var native_cloud: MeshInstance3D
+var bridge: Node3D
 var reflection: FloorReflection
 var stone_surfaces: Dictionary
 var wheel_surfaces: Dictionary
@@ -80,6 +81,7 @@ func _ready() -> void:
 			JavaScriptBridge.get_interface("window").stationOpeningFailed()
 		return
 	stone_surfaces = Visuals.prepare_model(station, 1)
+	bridge = Visuals.group_structure(station)
 	station_clock = StationClock.new()
 	station_clock.configure(station)
 	wheel_surfaces = Visuals.prepare_model(train, 2)
@@ -121,7 +123,9 @@ func _ready() -> void:
 	soundscape = Soundscape.new()
 	soundscape.name = "StationSoundscape"
 	add_child(soundscape)
-	if not OS.has_feature("web"):
+	if OS.has_feature("web"):
+		soundscape.prepare()
+	else:
 		soundscape.activate()
 
 	hud = StationHUD.new()
@@ -159,8 +163,11 @@ func _ready() -> void:
 		enter_station()
 	else:
 		if OS.has_feature("web"):
-			# 趁静态 2K 封面遮挡期间，在月台机位预热所有着色器与平面反射 FBO，杜绝入站过场中段编译卡顿
 			await _warmup_platform_pipeline()
+		# Stage the approach before the live opening shot. Moving the whole
+		# train on the first interactive frame made it disappear on click.
+		train.position.x = WEST_APPROACH_X
+		last_train_audio_x = WEST_APPROACH_X
 		_pose_camera("viaduct")
 		if OS.has_feature("web"):
 			await RenderingServer.frame_post_draw
@@ -173,7 +180,7 @@ func _ready() -> void:
 func _warmup_platform_pipeline() -> void:
 	_pose_camera("platform")
 	if reflection:
-		var enabled := reflection.follow(framing, false, true)
+		var enabled := reflection.follow(framing, true)
 		reflecting = enabled
 		for stone: ShaderMaterial in stone_surfaces.values():
 			stone.set_shader_parameter("reflect_deck", reflecting)
@@ -212,14 +219,12 @@ func enter_station() -> void:
 	entrance_start_rot = framing.quaternion
 	entrance_start_fov = framing.fov
 	framing.far = 1800.0
-	# 过场期间暂停平面反射重绘以保障丝滑 60FPS，落地后再平滑开启
+	# 过场远景不需要地面倒影，只在镜头接近月台时恢复。
 	if reflecting:
 		reflecting = false
 		for stone: ShaderMaterial in stone_surfaces.values():
 			stone.set_shader_parameter("reflect_deck", false)
 	train_in_motion = true
-	train.position.x = WEST_APPROACH_X
-	last_train_audio_x = WEST_APPROACH_X
 	active_view = 0
 	walker.walking = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -366,8 +371,6 @@ func select_view(index: int, instant := false) -> void:
 	var was_walking: bool = walker.walking
 	active_view = index
 	walker.walking = false
-	if was_walking:
-		detail_pass.sync_camera_aa(self)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	# Cut across the bulkhead so the camera never glides through the chair.
 	if instant or was_walking or previous_view == index or index == 4 or previous_view == 4:
@@ -441,7 +444,6 @@ func begin_walk() -> void:
 		_spawn_walker(active_view == 3)
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		walker.begin_mouse_capture()
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_update_hud()
 
 
@@ -454,8 +456,10 @@ func _spawn_walker(inside_carriage := false) -> void:
 		place.y = Collision.TRAIN_FLOOR + 0.040
 	else:
 		place.y = Collision.PLATFORM_TOP + 0.040
-	walker.enter(place, Visuals.rotation_of(pose["rotation"]) * Vector3.FORWARD)
-	detail_pass.sync_camera_aa(self)
+	var direction := Visuals.rotation_of(pose["rotation"]) * Vector3.FORWARD
+	if framing.current and active_view == (3 if inside_carriage else 0) and (not camera_tween or not camera_tween.is_valid()):
+		direction = -framing.basis.z
+	walker.enter(place, direction)
 
 
 func _update_hud() -> void:
@@ -567,7 +571,7 @@ func _arrive_from_west() -> void:
 
 func _process(delta: float) -> void:
 	if web_budget:
-		web_budget.tick()
+		web_budget.tick(booking.visible or entrance_active)
 	if not is_equal_approx(train.position.x, last_wheel_x):
 		last_wheel_x = train.position.x
 		for wheel_mat: ShaderMaterial in wheel_surfaces.values():
@@ -615,11 +619,16 @@ func _process(delta: float) -> void:
 		if not movement.is_zero_approx():
 			_move_cloud_camera(movement.limit_length() * CLOUD_SPEED * delta)
 	optics.tick(self, delta)
+	var camera := get_viewport().get_camera_3d()
+	if camera:
+		var p := camera.global_position
+		# All rays from inside this footprint to the bridge cross the deck.
+		bridge.visible = not (p.y >= 10.52 and absf(p.x) < 59.5 and p.z > -5.0 and p.z < 6.1)
 	if walker.walking and Input.mouse_mode != last_walk_mouse_mode:
 		_update_hud()
-	if reflection and not entrance_active:
+	if reflection and (not entrance_active or entrance_elapsed >= ENTRANCE_DURATION - 0.45):
 		var moving_scene := train_in_motion or boarding.is_playing()
-		var enabled := reflection.follow(get_viewport().get_camera_3d(), walker.walking, moving_scene)
+		var enabled := reflection.follow(camera, moving_scene)
 		if reflecting != enabled:
 			reflecting = enabled
 			for stone: ShaderMaterial in stone_surfaces.values():
@@ -638,6 +647,20 @@ func _physics_process(_delta: float) -> void:
 		_spawn_walker()
 
 
+func _input(event: InputEvent) -> void:
+	# Web pointer lock keeps the absolute cursor over the last clicked HUD
+	# button. Read relative movement before that Control can consume it.
+	if not walker.walking or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or booking.visible:
+		return
+	if event is InputEventMouseMotion:
+		walker.look_around(event.screen_relative)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		if event.pressed and event.button_index == MOUSE_BUTTON_LEFT and booking.at_window(get_viewport().get_visible_rect().get_center()):
+			booking.purchase()
+		get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if opening_active:
 		return
@@ -651,19 +674,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if booking.visible:
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var pointer: Vector2 = get_viewport().get_visible_rect().get_center() if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else event.position
-		if booking.at_window(pointer):
+		if booking.at_window(event.position):
 			booking.purchase()
 			get_viewport().set_input_as_handled()
 			return
-	if active_view == 4 and _cab_camera_input(event):
+	if event is InputEventMouse and _camera_input(event):
 		get_viewport().set_input_as_handled()
-		return
-	if active_view == 1 and _cloud_camera_input(event):
-		get_viewport().set_input_as_handled()
-		return
-	if event is InputEventMouseMotion and walker.walking and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		walker.look_around(event.screen_relative)
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		# 仅在已进入步行探索且光标释放时，点击画面才重新捕获光标；默认观景态不再误触直接进入第一人称
@@ -683,7 +699,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if (active_view == 0 or active_view == 3) and (not walker.walking or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED):
 				begin_walk()
 		KEY_HOME:
-			if active_view in [1, 4]:
+			if not walker.walking:
 				select_view(active_view, true)
 		KEY_E:
 			if active_view != 1:
@@ -703,6 +719,28 @@ func _unhandled_input(event: InputEvent) -> void:
 			if hud.interface_hidden:
 				hud.toggle_interface()
 			_update_hud()
+
+
+func _camera_input(event: InputEventMouse) -> bool:
+	if walker.walking:
+		if event is InputEventMouseMotion and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+			walker.look_around(event.screen_relative)
+			return true
+		return false
+	if active_view == 4:
+		return _cab_camera_input(event)
+	if active_view == 1:
+		return _cloud_camera_input(event)
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_rotate_framing(event.screen_relative)
+		return true
+	return false
+
+
+func _rotate_framing(motion: Vector2) -> void:
+	var pitch := clampf(framing.rotation.x - motion.y * 0.0035, -1.55, 1.55)
+	var yaw := wrapf(framing.rotation.y - motion.x * 0.0035, -PI, PI)
+	framing.rotation = Vector3(pitch, yaw, 0)
 
 
 func _cab_camera_input(event: InputEvent) -> bool:
@@ -731,9 +769,7 @@ func _cloud_camera_input(event: InputEvent) -> bool:
 			_move_cloud_camera((framing.basis.x * -motion.x + framing.basis.y * motion.y) * 0.072)
 			return true
 		if event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-			var pitch := clampf(framing.rotation.x - motion.y * 0.0035, -1.55, 1.55)
-			var yaw := wrapf(framing.rotation.y - motion.x * 0.0035, -PI, PI)
-			framing.rotation = Vector3(pitch, yaw, 0)
+			_rotate_framing(motion)
 			return true
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:

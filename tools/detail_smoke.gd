@@ -148,10 +148,15 @@ func run() -> void:
 	var view := root
 	var before_taa: bool = view.use_taa
 	var before_msaa: int = view.msaa_3d
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		check(not before_taa and before_msaa >= Viewport.MSAA_2X and view.screen_space_aa == Viewport.SCREEN_SPACE_AA_FXAA, "stable multisampling with filtered highlights")
 	s.select_view(0, true)
 	s._spawn_walker()
-	if RenderingServer.get_current_rendering_method() == "forward_plus":
-		check(not view.use_taa and view.msaa_3d == Viewport.MSAA_4X, "steady roof coverage in first person")
+	check(view.use_taa == before_taa and view.msaa_3d == before_msaa, "no antialiasing switch on entering a walk")
+	s.walker.head_bob_offset = Vector3.UP * .01
+	for i in 75:
+		s.walker._process(1.0 / 30.0)
+	check(s.walker.head_bob_offset == Vector3.ZERO, "stationary platform camera stops moving")
 	s.walker.target_look.x = 1.15
 	for i in 75:
 		s.walker._process(1.0 / 30.0)

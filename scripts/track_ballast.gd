@@ -72,8 +72,11 @@ static func _add_batch(parent: Node3D, stone: Mesh, placements: Array, center_x:
 	var segment := MultiMeshInstance3D.new()
 	segment.position.x = center_x
 	segment.layers = 16
-	if OS.has_feature("web"):
-		segment.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The continuous ballast bed remains at distance. Individual stones below
+	# a few pixels only add noise between the rails and in the shadow atlas.
+	segment.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	segment.visibility_range_end = 34.0
+	segment.visibility_range_end_margin = 2.0
 	segment.multimesh = instances
 	parent.add_child(segment)
 

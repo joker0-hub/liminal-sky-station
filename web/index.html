@@ -422,7 +422,7 @@
 		// The non-threaded Godot mixer can miss a refill while WebGL compiles a shader.
 		// Keep the long piano loop on the audio clock. Godot still drives the mix.
 		window.liminalPiano = (() => {
-			let source, gain, tone, meter, pending = 0, failed = false;
+			let source, gain, tone, meter, decoded, pending = 0, failed = false;
 			const wave = new Float32Array(256);
 			function stop() {
 				++pending;
@@ -432,16 +432,32 @@
 					source = tone = gain = meter = null;
 				}
 			}
-			async function start(base64) {
+			function prepare(base64) {
+				// Keep unpacking and decoding off the first interactive frame.
+				decoded = decode(base64).catch(error => {
+					console.warn('Station piano using Godot decoder', error.message);
+					return null;
+				});
+			}
+			async function decode(base64) {
+				const ctx = window.__liminalAudioContexts.find(item => item.state !== 'closed');
+				if (!ctx) throw new Error('No audio context');
+				const binary = atob(base64);
+				const bytes = new Uint8Array(binary.length);
+				for (let i = 0; i < binary.length; ++i) bytes[i] = binary.charCodeAt(i);
+				return { ctx, buffer: await ctx.decodeAudioData(bytes.buffer) };
+			}
+			async function start() {
+				const ready = decoded;
+				decoded = null;
 				stop();
 				const ticket = pending;
 				failed = false;
 				try {
-					const ctx = window.__liminalAudioContexts.find(item => item.state !== 'closed');
-					if (!ctx) throw new Error('No audio context');
-					const bytes = Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
-					const buffer = await ctx.decodeAudioData(bytes.buffer);
+					const piano = await ready;
 					if (ticket !== pending) return;
+					if (!piano) { failed = true; return; }
+					const { ctx, buffer } = piano;
 					const player = ctx.createBufferSource();
 					player.buffer = buffer;
 					player.loop = true;
@@ -474,7 +490,7 @@
 				for (let i = 0; i < wave.length; ++i) peak = Math.max(peak, Math.abs(wave[i]));
 				return peak;
 			}
-			return { start, mix, stop };
+			return { prepare, start, mix, stop };
 		})();
 	</script>
 	<script id="godot-loader" src="$GODOT_URL" defer></script>
